@@ -45,6 +45,7 @@ node_modules/
 .claude/plugins/marketplaces
 .claude/plans
 .claude/stats-cache.json
+.claude/gh-pr-status-cache.json
 .claude/ide/18022.lock
 .claude/plugins/known_marketplaces.json
 .claude/ide/41119.lock

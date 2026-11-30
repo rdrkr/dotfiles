@@ -33,14 +33,12 @@
     AtPrompt: true while the shell waits for input at the prompt; the timer
               only redraws then.
     Stats:  a synchronized table the stats thread fills with Cpu and Mem text.
-    Stdout: the raw stdout stream the bar writes UTF-8 to.
     ReadLineHooked: whether PSReadLine's input loop is wrapped yet.
     Timer, Stats runspace and PowerShell: kept so they live as long as the shell.
 #>
 $global:RexStatusBar = @{
     Height     = 0
     AtPrompt   = $false
-    Stdout     = $null
     ReadLineHooked = $false
     Stats      = [hashtable]::Synchronized(@{ Cpu = '?'; Mem = '?' })
     Timer      = $null
@@ -80,23 +78,29 @@ $global:RexStatusBarGlyphs = @{
 function Write-RexStatusBarOutput {
     <#
     .SYNOPSIS
-        Writes text to the terminal as UTF-8, whatever the console's output
-        encoding is.
+        Writes text to the terminal as UTF-8, whatever the console's code page.
     .DESCRIPTION
-        A shell's console can start on a legacy code page, in which
-        [Console]::Write turns the bar's Nerd Font glyphs into "?". Writing
-        the UTF-8 bytes to stdout directly avoids that without changing the
-        encoding other programs see.
+        The console decodes what a program writes with its output code page,
+        which in a Rex pane is the legacy 437 except while PSReadLine reads a
+        line. Written under 437, the bar's Nerd Font glyphs come out as "?" or
+        as mojibake until the next redraw. So the code page is switched to
+        UTF-8 for the write and switched back, leaving what other programs see
+        unchanged.
     .PARAMETER Text
         The text, escape sequences included.
     #>
     param([Parameter(Mandatory)] [string]$Text)
-    if (-not $global:RexStatusBar.Stdout) {
-        $global:RexStatusBar.Stdout = [Console]::OpenStandardOutput()
+    $previous = [Console]::OutputEncoding
+    $switch = $previous.CodePage -ne 65001
+    try {
+        if ($switch) { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) }
+        $stdout = [Console]::OpenStandardOutput()
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
+        $stdout.Write($bytes, 0, $bytes.Length)
+        $stdout.Flush()
+    } finally {
+        if ($switch) { [Console]::OutputEncoding = $previous }
     }
-    $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
-    $global:RexStatusBar.Stdout.Write($bytes, 0, $bytes.Length)
-    $global:RexStatusBar.Stdout.Flush()
 }
 
 function Format-RexStatusBarSegment {
