@@ -21,6 +21,10 @@ yellow = #fabd2f
 green = #b8bb26
 blue = #458588
 
+# A blank row above the bar, as padding between it and the terminal output.
+[line.pad]
+text = "#(fill: )"
+
 # One line, built from catppuccin-style rounded modules:
 # icon in a coloured cap, text on surface0.
 [line.status]
