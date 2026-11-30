@@ -117,6 +117,13 @@ rex.bind("ctrl+shift+tab", "client.tab.previous")
 -- some other way keeps its session counted as shown, so cmd+n starts a new
 -- session rather than showing one session in two windows.
 
+--- The rex command-line tool, which runs scripts/rex-attach-window.lua.
+local rex_cli = os.getenv("HOME") .. "/Library/Application Support/com.superlogical.rex"
+  .. "/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+
+--- Opens a new window on an existing session (see window_attach_or_new).
+local attach_script = os.getenv("HOME") .. "/scripts/rex-attach-window.lua"
+
 --- Sessions whose window cmd+w closed, as session_id -> true.
 local detached = {}
 
@@ -125,7 +132,11 @@ local detached = {}
 --- @return boolean
 local function is_detached(session_id)
   if detached[session_id] then return true end
-  local view = rex.call("session.view", { session_id = session_id })
+  -- session.view only answers for an attached session; attaching returns
+  -- the same view.
+  local attached = rex.call("session.attach", { session_id = session_id })
+  rex.call("session.detach", { session_id = session_id })
+  local view = attached and attached.view
   if not view then return false end
   for _, window in ipairs(view.windows or {}) do
     for _, layer in ipairs(window.layers or {}) do
@@ -171,32 +182,12 @@ rex.action{
     end
     detached[target] = nil
 
-    -- A new window always starts on a new session of its own: show the
-    -- target in it instead, then remove that session. The app answers before
-    -- the new window can take a session switch, hence the short wait.
-
-    --- Asks the app that ran this action to perform one of its actions and
-    --- waits for its answer.
-    --- @param action string the app's action
-    --- @param args table|nil the action's arguments
-    --- @return table|nil result, string|nil error
-    local function perform(action, args)
-      return rex.call("client.perform", {
-        client_id = ctx.client_id, action = action, args = args,
-      })
-    end
-    local known = {}
-    for _, id in ipairs(before) do known[id] = true end
-    perform("client.window.new")
-    rex.exec({ "/bin/sleep", "0.5" }) -- rex.sleep is missing in config actions
-    perform("session.select", { session_id = target })
-    local created = {}
-    for _, id in ipairs(session_ids()) do
-      if not known[id] then table.insert(created, id) end
-    end
-    if #created == 1 then
-      rex.call("session.destroy", { session_id = created[1] })
-    end
+    -- The window is opened by a detached script (scripts/rex-attach-window.lua):
+    -- the app answers this action's requests only after it returns.
+    rex.exec({ "/bin/sh", "-c", 'echo "$*" >> /private/tmp/claude-501/-Users-ronendruker-dotfiles/0221331e-4b38-4ab6-aa47-f372ae358b79/scratchpad/dbg.txt', "sh", tostring(ctx.client_id), target })
+    rex.exec.start({ rex_cli, "do", attach_script, "--args",
+      rex.json.encode({ client_id = ctx.client_id, session_id = target }),
+    }, { stdout = false, stderr = false })
   end,
 }
 rex.bind("cmd+n", "window_attach_or_new")
