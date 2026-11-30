@@ -33,11 +33,15 @@
     AtPrompt: true while the shell waits for input at the prompt; the timer
               only redraws then.
     Stats:  a synchronized table the stats thread fills with Cpu and Mem text.
+    Stdout: the raw stdout stream the bar writes UTF-8 to.
+    ReadLineHooked: whether PSReadLine's input loop is wrapped yet.
     Timer, Stats runspace and PowerShell: kept so they live as long as the shell.
 #>
 $global:RexStatusBar = @{
     Height     = 0
     AtPrompt   = $false
+    Stdout     = $null
+    ReadLineHooked = $false
     Stats      = [hashtable]::Synchronized(@{ Cpu = '?'; Mem = '?' })
     Timer      = $null
     Runspace   = $null
@@ -71,6 +75,28 @@ $global:RexStatusBarGlyphs = @{
     Dir   = [char]0xF07B
     Mem   = [char]::ConvertFromUtf32(0xF035B)
     Cpu   = [char]0xF4BC
+}
+
+function Write-RexStatusBarOutput {
+    <#
+    .SYNOPSIS
+        Writes text to the terminal as UTF-8, whatever the console's output
+        encoding is.
+    .DESCRIPTION
+        A shell's console can start on a legacy code page, in which
+        [Console]::Write turns the bar's Nerd Font glyphs into "?". Writing
+        the UTF-8 bytes to stdout directly avoids that without changing the
+        encoding other programs see.
+    .PARAMETER Text
+        The text, escape sequences included.
+    #>
+    param([Parameter(Mandatory)] [string]$Text)
+    if (-not $global:RexStatusBar.Stdout) {
+        $global:RexStatusBar.Stdout = [Console]::OpenStandardOutput()
+    }
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
+    $global:RexStatusBar.Stdout.Write($bytes, 0, $bytes.Length)
+    $global:RexStatusBar.Stdout.Flush()
 }
 
 function Format-RexStatusBarSegment {
@@ -165,7 +191,7 @@ function Update-RexStatusBar {
     if ($height -ne $global:RexStatusBar.Height) { Set-RexStatusBarRegion }
     $e = [char]27
     $line = Get-RexStatusBarLine -Width $width
-    [Console]::Write("${e}7$e[$($height - 1);1H$e[2K$e[${height};1H$e[2K$line${e}8")
+    Write-RexStatusBarOutput "${e}7$e[$($height - 1);1H$e[2K$e[${height};1H$e[2K$line${e}8"
 }
 
 function Set-RexStatusBarRegion {
@@ -190,7 +216,7 @@ function Set-RexStatusBarRegion {
         $out += "${e}7$e[r${e}8" + ("`n" * $n) + "$e[${n}A"
     }
     $out += "${e}7$e[1;$($height - 2)r${e}8"
-    [Console]::Write($out)
+    Write-RexStatusBarOutput $out
     $global:RexStatusBar.Height = $height
 }
 
@@ -230,6 +256,29 @@ function Start-RexStatusBarStats {
     $global:RexStatusBar.PowerShell = $ps
 }
 
+function Register-RexStatusBarReadLine {
+    <#
+    .SYNOPSIS
+        Wraps PSReadLine's input loop (PSConsoleHostReadLine) once, so
+        $RexStatusBar.AtPrompt is true exactly while the shell waits for input.
+    .DESCRIPTION
+        PowerShell also runs event handlers between the statements of a running
+        command, and a timer redraw there would land in the middle of its
+        output, so the timer checks AtPrompt. Called from the first prompt,
+        after every profile has run: tools initialised later in the profile,
+        such as atuin, replace PSConsoleHostReadLine with their own.
+    #>
+    if ($global:RexStatusBar.ReadLineHooked) { return }
+    if (-not (Test-Path Function:\PSConsoleHostReadLine)) { return }
+    $global:RexStatusBar.ReadLineHooked = $true
+    $global:RexStatusBarInnerReadLine = $function:PSConsoleHostReadLine
+    function global:PSConsoleHostReadLine {
+        $global:RexStatusBar.AtPrompt = $true
+        try { & $global:RexStatusBarInnerReadLine }
+        finally { $global:RexStatusBar.AtPrompt = $false }
+    }
+}
+
 function Start-RexStatusBar {
     <#
     .SYNOPSIS
@@ -244,22 +293,10 @@ function Start-RexStatusBar {
     $global:RexStatusBarInnerPrompt = $function:prompt
     function global:prompt {
         $text = & $global:RexStatusBarInnerPrompt
+        Register-RexStatusBarReadLine
         Set-RexStatusBarRegion
         Update-RexStatusBar
         $text
-    }
-
-    # Track when the shell waits at the prompt: PSReadLine's input loop runs
-    # from the prompt until Enter. PowerShell also runs event handlers between
-    # the statements of a running command, and a redraw there would land in
-    # the middle of its output.
-    if (Test-Path Function:\PSConsoleHostReadLine) {
-        $global:RexStatusBarInnerReadLine = $function:PSConsoleHostReadLine
-        function global:PSConsoleHostReadLine {
-            $global:RexStatusBar.AtPrompt = $true
-            try { & $global:RexStatusBarInnerReadLine }
-            finally { $global:RexStatusBar.AtPrompt = $false }
-        }
     }
 
     Start-RexStatusBarStats
@@ -276,6 +313,6 @@ function Start-RexStatusBar {
 
     # Give the rows back when the shell exits.
     [void](Register-EngineEvent -SourceIdentifier PowerShell.Exiting -Action {
-        [Console]::Write("$([char]27)[r")
+        Write-RexStatusBarOutput "$([char]27)[r"
     })
 }
