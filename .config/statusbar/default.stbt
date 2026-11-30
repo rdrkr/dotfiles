@@ -1,0 +1,60 @@
+# statusbar theme for Rex panes, modelled on the tmux status line
+# (.config/tmux/tmux.conf: catppuccin rounded modules, Gruvbox Dark palette).
+#
+# Left: Rex session label, user, current directory.
+# Right: memory free (macOS memory_pressure, as tmux showed it) and CPU usage.
+#
+# The directory is the line's value, pushed by the zsh hook in .zshrc
+# (`statusbar update status -- ...`), because statusbar's own commands run in
+# the directory statusbar started in and would not follow `cd`.
+interval = 5
+
+[colors]
+bg = default
+fg = #ebdbb2
+crust = #1d2021
+surface0 = #3c3836
+purple = #d3869b
+orange = #fe8019
+yellow = #fabd2f
+green = #b8bb26
+blue = #458588
+
+# One line, built from catppuccin-style rounded modules:
+# icon in a coloured cap, text on surface0.
+[line.status]
+default = "#(command:sb.cwd)"
+text = "#[fg=purple,bg=bg]#[fg=crust,bg=purple] #[fg=fg,bg=surface0] #(command:sb.session) #[fg=surface0,bg=bg] "
+text .= "#[fg=green,bg=bg]#[fg=crust,bg=green] #[fg=fg,bg=surface0] rdrkr #[fg=surface0,bg=bg] "
+text .= "#[fg=orange,bg=bg]#[fg=crust,bg=orange] #[fg=fg,bg=surface0] #(value) #[fg=surface0,bg=bg]"
+text .= "#[default]#(fill: )"
+text .= "#[fg=yellow,bg=bg]#[fg=crust,bg=yellow]󰍛 #[fg=fg,bg=surface0] #(command:sb.mem) #[fg=surface0,bg=bg] "
+text .= "#[fg=blue,bg=bg]#[fg=crust,bg=blue] #[fg=fg,bg=surface0] #(command:sb.cpu) #[fg=surface0,bg=bg]#[default]"
+
+# Lines created by `statusbar new` (background jobs started with `+`).
+[push]
+spinner = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+text = "#[fg=yellow]#(spinner)#[default] #[fg=fg,bold]#(name)#[default] › #(value)#(fill: )"
+done = "#[fg=surface0]·#[default] #[fg=fg,bold]#(name)#[default] › #(value)#(fill: )"
+success = "#[fg=green]✔#[default] #[fg=fg,bold]#(name)#[default] › #(value)#(fill: )"
+failed = "#[fg=#fb4934]✗#[default] #[fg=fg,bold]#(name)#[default] › #(value)#(fill: )#[fg=#fb4934]failed#[default]"
+
+# Label of the Rex session holding this pane ($REX_BLOCK names it).
+[command.sb.session]
+run = rex api call session.view -s "$REX_BLOCK" 2>/dev/null | jq -r '.label // empty'
+interval = 5
+
+# Fallback directory until the shell hook reports one: "~" in $HOME, else the basename.
+[command.sb.cwd]
+run = [ "$PWD" = "$HOME" ] && echo "~" || basename "$PWD"
+interval = 3600
+
+# Memory free percentage, the same figure the tmux status line showed.
+[command.sb.mem]
+run = memory_pressure | awk '/percentage/{print $5}'
+interval = 10
+
+# CPU usage (user + sys) from a one-second top sample.
+[command.sb.cpu]
+run = top -l 2 -s 1 -n 0 | awk '/^CPU usage:/{c=$3+$5} END{printf "%.0f%%", c}'
+interval = 5
