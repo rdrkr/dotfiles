@@ -16,6 +16,7 @@ tap "smartthingscommunity/smartthings"
 tap "steipete/tap"
 tap "touch-tap/tap"
 tap "vjeantet/tap"
+tap "vrypan/tap"
 # WHATWG-compliant and fast URL parser written in modern C++
 brew "ada-url"
 # AWS SDK for C++
@@ -226,6 +227,8 @@ brew "superfile"
 brew "swiftformat"
 # Tool to enforce Swift style and conventions
 brew "swiftlint"
+# Status bar at the bottom of any terminal (status line for Rex panes)
+brew "vrypan/tap/statusbar"
 # Modernized, complete, self-contained TeX/LaTeX engine
 brew "tectonic"
 # Terminal multiplexer

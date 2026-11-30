@@ -472,6 +472,33 @@ autoload -Uz add-zsh-hook
 add-zsh-hook preexec _notify_preexec
 add-zsh-hook precmd _notify_precmd
 
+# statusbar: a tmux-like status line at the bottom of a pane, for terminals
+# with no status line of their own, such as Rex (theme: .config/statusbar).
+## Opt-in, never auto-started: statusbar runs the shell in its own pty, so Rex
+## no longer records programs' resume commands (OSC 7577) in that pane, and
+## Claude sessions started there would not come back after a Rex restart.
+if command -v statusbar &>/dev/null; then
+  ## sb: start a shell with the status bar in the current pane.
+  ## Inside a session, `statusbar init` below defines it as an alias instead.
+  [[ -z "$STATUSBAR_SESSION_ID" ]] && function sb() { statusbar "$@"; }
+
+  ## Inside a session: the `+` background-job helper and the `sb` alias. The
+  ## terminal title is left to chpwd, which already reports the CWD (OSC 7).
+  if [[ -n "$STATUSBAR_SESSION_ID" ]]; then
+    eval "$(statusbar init zsh --starship=false --report-cwd=false)"
+
+    ## _statusbar_cwd: shows the directory in the bar ("~" in $HOME, else its
+    ## basename, as tmux did); the bar's own commands can't follow `cd`.
+    function _statusbar_cwd() {
+      local dir="${PWD:t}"
+      [[ "$PWD" == "$HOME" ]] && dir="~"
+      statusbar update status -- "$dir"
+    }
+    add-zsh-hook chpwd _statusbar_cwd
+    _statusbar_cwd
+  fi
+fi
+
 # history
 HISTSIZE=10000
 HISTFILE=~/.zsh_history
