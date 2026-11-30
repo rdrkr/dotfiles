@@ -100,6 +100,12 @@ rex.bind("cmd+alt+right", "client.tab.next")
 rex.bind("ctrl+tab", "client.tab.next")
 rex.bind("ctrl+shift+tab", "client.tab.previous")
 
+--- cmd+w closes the window and cmd+shift+w does what cmd+w did by default
+--- (close the focused pane, else the tab, else the window) - swapped from
+--- Rex's defaults. Closing a window leaves its sessions running.
+rex.bind("cmd+w", "client.window.close")
+rex.bind("cmd+shift+w", "client.close")
+
 --- Saves the focused pane's screen and scrollback to a text file and opens
 --- it in the default app, like Ghostty's `write_scrollback_file:open`.
 rex.action{

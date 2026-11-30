@@ -513,6 +513,34 @@ if command -v statusbar &>/dev/null; then
   fi
 fi
 
+# Rex: when the last shell of a session exits (ctrl-d or `exit`), close the
+# app window that showed it, instead of letting Rex move the window to
+# another open session.
+## Only the pane's own shell counts (its parent is statusbar, or login when
+## statusbar is off), not a nested `zsh`. The session must hold just this
+## pane, still placed in its window: when Rex closes the pane itself, the
+## pane is gone from the layout by the time the shell exits, so nothing is
+## closed twice. The shell is still running here, so the window closes
+## before Rex could pick another session for it.
+function _rex_close_window_on_last_exit() {
+  [[ "$TERM_PROGRAM" == "rex" && -n "$REX_BLOCK" && -z "$ZSH_EXECUTION_STRING" ]] || return 0
+  command -v rex &>/dev/null || return 0
+
+  local parent="${$(ps -o comm= -p $PPID 2>/dev/null):t}"
+  [[ "$parent" == "statusbar" || "$parent" == "login" ]] || return 0
+
+  local only_pane
+  only_pane="$(rex api call session.view -s "$REX_BLOCK" 2>/dev/null |
+    jq -r '[.windows[].layers[].blocks[].block_id] == [env.REX_BLOCK]')"
+  [[ "$only_pane" == "true" ]] || return 0
+
+  local app
+  app="$(rex client ls --json 2>/dev/null | jq -r 'first(.clients[] |
+    select(.info.kind == "app" and .principal.transport == "unix") | .client_id) // empty')"
+  [[ -n "$app" ]] && rex -C "$app" do client.window.close &>/dev/null
+}
+add-zsh-hook zshexit _rex_close_window_on_last_exit
+
 # history
 HISTSIZE=10000
 HISTFILE=~/.zsh_history
