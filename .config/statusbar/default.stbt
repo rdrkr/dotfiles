@@ -15,6 +15,8 @@ fg = #ebdbb2
 crust = #1d2021
 surface0 = #3c3836
 purple = #d3869b
+red = #fb4934
+sky = #83a598
 orange = #fe8019
 yellow = #fabd2f
 green = #b8bb26
@@ -24,12 +26,22 @@ blue = #458588
 # icon in a coloured cap, text on surface0.
 [line.status]
 default = "#(command:sb.cwd)"
-text = "#[fg=purple,bg=bg]#[fg=crust,bg=purple] #[fg=fg,bg=surface0] #(command:sb.session) #[fg=surface0,bg=bg] "
-text .= "#[fg=green,bg=bg]#[fg=crust,bg=green] #[fg=fg,bg=surface0] rdrkr #[fg=surface0,bg=bg] "
+text = "#[fg=green,bg=bg]#[fg=crust,bg=green] #[fg=fg,bg=surface0] #(command:sb.session) #[fg=surface0,bg=bg] "
+text .= "#[fg=sky,bg=bg]#[fg=crust,bg=sky] #[fg=fg,bg=surface0] rdrkr #[fg=surface0,bg=bg] "
 text .= "#[fg=orange,bg=bg]#[fg=crust,bg=orange] #[fg=fg,bg=surface0] #(value) #[fg=surface0,bg=bg]"
 text .= "#[default]#(fill: )"
 text .= "#[fg=yellow,bg=bg]#[fg=crust,bg=yellow]󰍛 #[fg=fg,bg=surface0] #(command:sb.mem) #[fg=surface0,bg=bg] "
 text .= "#[fg=blue,bg=bg]#[fg=crust,bg=blue] #[fg=fg,bg=surface0] #(command:sb.cpu) #[fg=surface0,bg=bg]#[default]"
+
+# While the tmux prefix (ctrl+a) is pending, the session segment turns red, as
+# tmux's did. Rex's init.lua sets the line's status to running on ctrl+a and
+# back to normal after the next key (scripts/rex-statusbar-prefix.sh).
+running = "#[fg=red,bg=bg]#[fg=crust,bg=red] #[fg=fg,bg=surface0] #(command:sb.session) #[fg=surface0,bg=bg] "
+running .= "#[fg=sky,bg=bg]#[fg=crust,bg=sky] #[fg=fg,bg=surface0] rdrkr #[fg=surface0,bg=bg] "
+running .= "#[fg=orange,bg=bg]#[fg=crust,bg=orange] #[fg=fg,bg=surface0] #(value) #[fg=surface0,bg=bg]"
+running .= "#[default]#(fill: )"
+running .= "#[fg=yellow,bg=bg]#[fg=crust,bg=yellow]󰍛 #[fg=fg,bg=surface0] #(command:sb.mem) #[fg=surface0,bg=bg] "
+running .= "#[fg=blue,bg=bg]#[fg=crust,bg=blue] #[fg=fg,bg=surface0] #(command:sb.cpu) #[fg=surface0,bg=bg]#[default]"
 
 # Lines created by `statusbar new` (background jobs started with `+`).
 [push]

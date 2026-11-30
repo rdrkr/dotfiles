@@ -7,17 +7,78 @@
 -- Rex's default shortcuts (cmd+t, cmd+d, ...) stay as they are unless a
 -- binding below takes the key.
 
---- The tmux prefix (`set -g prefix ^A`). Every tmux binding below is a key
---- sequence starting with it, e.g. "ctrl+a>c".
-local prefix = "ctrl+a"
+------------------------------------------------------------------------------
+-- tmux prefix, with the status bar's prefix indicator
+------------------------------------------------------------------------------
+--
+-- ctrl+a (`set -g prefix ^A`) enters the exclusive key mode "tmux" for one
+-- shortcut, instead of being a plain key sequence, so that the status bar
+-- can show it: the session segment turns red while the prefix is pending and
+-- green again after the next key, as tmux's status line did. Escape cancels.
+-- Keys the mode doesn't bind do nothing, like unbound keys after tmux's prefix.
+
+--- The terminal block type, for rex.block.call.
+local terminal = "com.superlogical.terminal"
+
+--- The script that flips the prefix indicator in a pane's statusbar.
+local prefix_indicator = os.getenv("HOME") .. "/scripts/rex-statusbar-prefix.sh"
+
+--- Shows (`on`) or clears (`off`) the prefix indicator in a pane's status bar.
+--- Waiting for the script doesn't hold up keys: while an action waits for a
+--- command, Rex keeps handling keys and other actions.
+--- @param block_id string|nil the pane; nothing happens when it's unknown
+--- @param state string "on" or "off"
+local function indicate_prefix(block_id, state)
+  if not block_id then return end
+  local proc = rex.block.call(terminal, "process", { block_id = block_id })
+  local pid = proc and proc.child and proc.child.pid
+  if pid then
+    rex.exec({ prefix_indicator, tostring(pid), state }, { timeout = 2 })
+  end
+end
+
+rex.mode("tmux", { exclusive = true })
+
+--- ctrl+a: light the indicator and wait for one tmux key.
+rex.action{
+  name = "tmux_prefix",
+  title = "tmux Prefix",
+  description = "Wait for one tmux key, showing the prefix in the status bar.",
+  category = "tmux",
+  --- @param ctx table the action context; ctx.block_id is the focused pane
+  run = function(ctx)
+    indicate_prefix(ctx.block_id, "on")
+    rex.client.queue("client.mode.enter", { name = "tmux", once = true })
+  end,
+}
+rex.bind("ctrl+a", "tmux_prefix")
+
+--- A key after ctrl+a: clear the indicator, then run that key's Rex action.
+rex.action{
+  name = "tmux_key",
+  title = "tmux Key",
+  description = "Run a tmux binding's Rex action and clear the prefix indicator.",
+  category = "tmux",
+  --- @param ctx table the action context; ctx.block_id is the focused pane
+  --- @param args table `run`: the Rex action to perform, `with`: its arguments
+  run = function(ctx, args)
+    indicate_prefix(ctx.block_id, "off")
+    if args.run then
+      rex.client.queue(args.run, args.with or {})
+    end
+  end,
+}
 
 --- Binds `key` pressed after the tmux prefix to a Rex action.
 --- @param key string the key after the prefix, in Rex key syntax
 --- @param action string the Rex action to run
 --- @param args table|nil the action's arguments
 local function tmux(key, action, args)
-  rex.bind(prefix .. ">" .. key, action, args)
+  rex.bind("tmux/" .. key, "tmux_key", { run = action, with = args })
 end
+
+--- Escape cancels the prefix: only the indicator is cleared.
+rex.bind("tmux/escape", "tmux_key", {})
 
 ------------------------------------------------------------------------------
 -- Ghostty
