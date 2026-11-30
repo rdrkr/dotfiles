@@ -313,6 +313,21 @@ function _tmux_attach_local() {
   unset TMUX_PWD_FILE
 }
 
+## auto-start statusbar in new Rex panes, Rex's stand-in for the tmux status
+## line (theme: .config/statusbar; `sb` and the directory hook further down).
+##
+## Like the tmux auto-start, this runs before plugins, completions and the
+## prompt load, so the shell that only waits for statusbar stays cheap. Skipped
+## inside a statusbar session, for `zsh -c` commands (such as Rex resuming a
+## program), and when REX_NO_STATUSBAR is set. Trade-off: Rex no longer records
+## programs' resume commands (OSC 7577) in these panes, so Claude sessions
+## started there don't come back after a Rex restart.
+if [[ "$TERM_PROGRAM" == "rex" && -o interactive && -z "$ZSH_EXECUTION_STRING" &&
+      -z "$STATUSBAR_SESSION_ID" && -z "$REX_NO_STATUSBAR" ]] &&
+   command -v statusbar &>/dev/null; then
+  exec statusbar
+fi
+
 ## auto-start tmux when opening a new terminal (Ghostty, SSH, or Windows
 ## Terminal under WSL), unless already inside tmux.
 ##
@@ -474,9 +489,8 @@ add-zsh-hook precmd _notify_precmd
 
 # statusbar: a tmux-like status line at the bottom of a pane, for terminals
 # with no status line of their own, such as Rex (theme: .config/statusbar).
-## Opt-in, never auto-started: statusbar runs the shell in its own pty, so Rex
-## no longer records programs' resume commands (OSC 7577) in that pane, and
-## Claude sessions started there would not come back after a Rex restart.
+## Auto-started in Rex panes (see the auto-start block above); `sb` starts it
+## anywhere else.
 if command -v statusbar &>/dev/null; then
   ## sb: start a shell with the status bar in the current pane.
   ## Inside a session, `statusbar init` below defines it as an alias instead.
