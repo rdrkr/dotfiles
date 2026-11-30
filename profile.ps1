@@ -116,6 +116,50 @@ function Get-PsmuxDetachedSession {
         ForEach-Object { ($_ -split '\|')[0] }
 }
 
+function Select-PsmuxSession {
+    <#
+    .SYNOPSIS
+        Asks which psmux session to attach to, or whether to start a new one.
+    .DESCRIPTION
+        The PowerShell twin of _tmux_pick_session in .zshrc: gum filter when
+        available, fzf otherwise, with "+ new session" listed first.
+    .OUTPUTS
+        System.String. A session name, "+ new session", or an empty string when
+        the picker was cancelled.
+    #>
+    $new = '+ new session'
+    if (Get-Command gum -ErrorAction SilentlyContinue) {
+        $names = @(& psmux ls -F '#{session_name}' 2>$null)
+        return [string](@($new) + $names | & gum filter --placeholder 'Pick session...')
+    }
+    if (Get-Command fzf -ErrorAction SilentlyContinue) {
+        $rows = @(& psmux ls -F '#{session_name}: #{session_windows} windows' 2>$null)
+        $picked = [string](@($new) + $rows | & fzf --height 40% --reverse --prompt='psmux session> ')
+        if ($picked -eq $new) { return $new }
+        return ($picked -split ':')[0]
+    }
+    $new
+}
+
+function Test-PsmuxPickerLaunch {
+    <#
+    .SYNOPSIS
+        Returns whether this pwsh was started as an interactive login shell.
+    .DESCRIPTION
+        The profile also loads for commands run over ssh (sshd runs
+        `pwsh -c <command>`, which is how Rootshell starts mosh-server), and a
+        picker there would hang the command. sshd starts an interactive login
+        with no arguments and the mosh-server shim with -NoLogo, so any
+        argument beyond those means a command, script or non-interactive host.
+    .OUTPUTS
+        System.Boolean.
+    #>
+    $allowed = @('-nologo', '-login', '-l')
+    $extra = [Environment]::GetCommandLineArgs() | Select-Object -Skip 1 |
+        Where-Object { $_.ToLowerInvariant() -notin $allowed }
+    -not $extra -and -not [Console]::IsInputRedirected
+}
+
 function Get-PsmuxPwdFile {
     <#
     .SYNOPSIS
@@ -269,6 +313,37 @@ function Restore-PsmuxAfterBoot {
         & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File $resume -Apply *> $null
     }
     & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File $restore *> $null
+}
+
+## over ssh or mosh, ask which psmux session to attach to (or start a new one),
+## as .zshrc does for tmux on macOS. Leaving psmux ends the connection, like
+## `exec tmux` there; cancelling the picker leaves a plain shell.
+if ($env:SSH_CONNECTION -and
+    -not $env:TMUX -and
+    $Host.Name -eq 'ConsoleHost' -and
+    (Get-Command psmux -ErrorAction SilentlyContinue) -and
+    (Test-PsmuxPickerLaunch)) {
+
+    if (Get-Command carapace -ErrorAction SilentlyContinue) {
+        $env:CARAPACE_BRIDGES = 'zsh,fish,bash,inshellisense' # optional
+    }
+
+    try {
+        try { Restore-PsmuxAfterBoot } catch { }
+
+        $psmuxPick = Select-PsmuxSession
+        if ($psmuxPick -eq '+ new session') {
+            & psmux new-session -s (Get-PsmuxRandomName)
+            exit
+        }
+        elseif ($psmuxPick) {
+            & psmux attach-session -t $psmuxPick
+            exit
+        }
+    }
+    catch {
+        Write-Warning "psmux session picker skipped: $($_.Exception.Message)"
+    }
 }
 
 ## auto-start psmux when opening a new Windows Terminal tab, mirroring the WSL
