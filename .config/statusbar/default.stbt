@@ -28,7 +28,7 @@ text = "#[fg=purple,bg=bg]#[fg=crust,bg=purple] #[fg=fg,bg=surface0] #(com
 text .= "#[fg=green,bg=bg]#[fg=crust,bg=green] #[fg=fg,bg=surface0] rdrkr #[fg=surface0,bg=bg] "
 text .= "#[fg=orange,bg=bg]#[fg=crust,bg=orange] #[fg=fg,bg=surface0] #(value) #[fg=surface0,bg=bg]"
 text .= "#[default]#(fill: )"
-text .= "#[fg=yellow,bg=bg]#[fg=crust,bg=yellow]󰍛 #[fg=fg,bg=surface0] #(command:sb.mem) #[fg=surface0,bg=bg] "
+text .= "#[fg=yellow,bg=bg]#[fg=crust,bg=yellow]󰍛 #[fg=fg,bg=surface0] #(command:sb.mem) #[fg=surface0,bg=bg] "
 text .= "#[fg=blue,bg=bg]#[fg=crust,bg=blue] #[fg=fg,bg=surface0] #(command:sb.cpu) #[fg=surface0,bg=bg]#[default]"
 
 # Lines created by `statusbar new` (background jobs started with `+`).
