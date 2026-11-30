@@ -13,3 +13,4 @@
 .config/gh/hosts.yml
 .config/*-packages-windows.txt
 .config/nvim/lazy-lock.json
+.claude/settings.json
