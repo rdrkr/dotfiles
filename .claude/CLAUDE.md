@@ -1,4 +1,5 @@
 - All functions, properties, objects must be documented in the language standard in-code documentation.
+- Never put ticket numbers (Jira keys such as `MCT-15375`, `MF-12345`, `TCL-1454`) in code comments, in any project or repo. Ticket keys belong in commit subjects and branch names only; comments describe the code itself.
 - Never create pull requests, in any project or repo. Only the user opens PRs. Stop after pushing the branch and hand over the branch name.
 
 ## Git: non-negotiable rules
