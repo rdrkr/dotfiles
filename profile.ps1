@@ -669,19 +669,20 @@ if (Get-Module PSReadLine) {
 # (scripts/rex-statusbar.ps1). Last, so it wraps the final prompt (starship's)
 # and PSReadLine's input loop. Only in an interactive shell: not for
 # `pwsh -Command`/`-File` runs, nor when REX_NO_STATUSBAR is set.
-$rexStatusBar = Join-Path $env:USERPROFILE 'dotfiles\scripts\rex-statusbar.ps1'
+$rexStatusBarScript = Join-Path $env:USERPROFILE 'dotfiles\scripts\rex-statusbar.ps1'
 $pwshArgs = [Environment]::GetCommandLineArgs() | Select-Object -Skip 1
 $nonInteractive = $pwshArgs | Where-Object { $_ -match '^-(c|command|f|file|noni|noninteractive|encodedcommand|e|ec)$' }
 if ($env:TERM_PROGRAM -eq 'rex' -and -not $env:REX_NO_STATUSBAR -and -not $nonInteractive -and
-    $Host.Name -eq 'ConsoleHost' -and (Test-Path -LiteralPath $rexStatusBar)) {
+    $Host.Name -eq 'ConsoleHost' -and (Test-Path -LiteralPath $rexStatusBarScript)) {
     try {
-        . $rexStatusBar
+        . $rexStatusBarScript
         Start-RexStatusBar
     } catch {
         Write-Warning "rex status bar skipped: $($_.Exception.Message)"
     }
 }
-Remove-Variable rexStatusBar, pwshArgs, nonInteractive -ErrorAction SilentlyContinue
+## (not $rexStatusBar: names ignore case, and $RexStatusBar is the bar's state)
+Remove-Variable rexStatusBarScript, pwshArgs, nonInteractive -ErrorAction SilentlyContinue
 
 # machine-specific settings kept outside the repo (see .syncignore)
 $localProfile = Join-Path $env:USERPROFILE 'profile.local.ps1'

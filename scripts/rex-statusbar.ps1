@@ -23,7 +23,7 @@
     in Rex panes). Set REX_NO_STATUSBAR=1 to open a pane without it.
 #>
 
-Set-StrictMode -Version Latest
+# No Set-StrictMode here: dot-sourced, it would apply to the whole shell.
 
 <#
 .SYNOPSIS
