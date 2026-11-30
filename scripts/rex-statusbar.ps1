@@ -30,11 +30,14 @@ Set-StrictMode -Version Latest
     State shared by the bar's functions, its timer and its stats thread.
 .DESCRIPTION
     Height: the pane height the scroll region was last set for.
+    AtPrompt: true while the shell waits for input at the prompt; the timer
+              only redraws then.
     Stats:  a synchronized table the stats thread fills with Cpu and Mem text.
     Timer, Stats runspace and PowerShell: kept so they live as long as the shell.
 #>
 $global:RexStatusBar = @{
     Height     = 0
+    AtPrompt   = $false
     Stats      = [hashtable]::Synchronized(@{ Cpu = '?'; Mem = '?' })
     Timer      = $null
     Runspace   = $null
@@ -246,14 +249,28 @@ function Start-RexStatusBar {
         $text
     }
 
+    # Track when the shell waits at the prompt: PSReadLine's input loop runs
+    # from the prompt until Enter. PowerShell also runs event handlers between
+    # the statements of a running command, and a redraw there would land in
+    # the middle of its output.
+    if (Test-Path Function:\PSConsoleHostReadLine) {
+        $global:RexStatusBarInnerReadLine = $function:PSConsoleHostReadLine
+        function global:PSConsoleHostReadLine {
+            $global:RexStatusBar.AtPrompt = $true
+            try { & $global:RexStatusBarInnerReadLine }
+            finally { $global:RexStatusBar.AtPrompt = $false }
+        }
+    }
+
     Start-RexStatusBarStats
 
-    # Redraw every five seconds. Engine events run only while the shell is
-    # idle at the prompt, never over a running program's output.
+    # Redraw every five seconds, only while the shell waits at the prompt.
     $timer = [System.Timers.Timer]::new(5000)
     $timer.AutoReset = $true
     [void](Register-ObjectEvent -InputObject $timer -EventName Elapsed `
-        -SourceIdentifier RexStatusBarTimer -Action { Update-RexStatusBar })
+        -SourceIdentifier RexStatusBarTimer -Action {
+            if ($global:RexStatusBar.AtPrompt) { Update-RexStatusBar }
+        })
     $timer.Start()
     $global:RexStatusBar.Timer = $timer
 
