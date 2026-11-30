@@ -1801,7 +1801,10 @@ function Install-WindowsSshServer {
 
         mosh-server comes from MSYS2. Clients run `mosh-server` through pwsh,
         which resolves it to the ~\.local\bin\mosh-server.ps1 shim; see that
-        script for why the real server cannot be started directly.
+        script for why the real server cannot be started directly. Rootshell
+        instead runs `sh -c '...exec mosh-server...'`, so ~\.local\bin also
+        gets sh.ps1 (forwards to MSYS2 sh) and a POSIX mosh-server wrapper
+        that hands over to the same shim.
 
         The DefaultShell registry values are written with reg.exe: the
         PowerShell registry provider is refused access to
@@ -1867,7 +1870,11 @@ function Install-WindowsSshServer {
 
         $binDir = Join-Path $env:USERPROFILE '.local\bin'
         New-Item -ItemType Directory -Path $binDir -Force | Out-Null
-        Copy-Item -LiteralPath (Join-Path $src 'mosh-server.ps1') -Destination (Join-Path $binDir 'mosh-server.ps1') -Force
+        foreach ($shim in 'mosh-server.ps1', 'sh.ps1') {
+            Copy-Item -LiteralPath (Join-Path $src $shim) -Destination (Join-Path $binDir $shim) -Force
+        }
+        [IO.File]::WriteAllText((Join-Path $binDir 'mosh-server'),
+            ([IO.File]::ReadAllText((Join-Path $src 'mosh-server')) -replace "`r`n", "`n"))
 
         if ((Get-ScheduledTask -TaskName $taskName).State -ne 'Running') {
             Start-ScheduledTask -TaskName $taskName

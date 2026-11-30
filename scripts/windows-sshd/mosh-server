@@ -1,0 +1,7 @@
+#!/bin/sh
+# mosh-server for MSYS2 shells on this machine: hands over to the PowerShell
+# shim (mosh-server.ps1, installed next to this file in ~/.local/bin), which
+# starts MSYS2's real /usr/bin/mosh-server so it outlives the ssh session.
+# Path conversion is disabled so arguments such as 60000:61000 reach the shim
+# unchanged.
+MSYS2_ARG_CONV_EXCL='*' exec pwsh.exe -NoProfile -NonInteractive -File "$(cygpath -w "$(dirname "$0")")\\mosh-server.ps1" "$@"

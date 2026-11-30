@@ -10,8 +10,9 @@
     after the client disconnects from ssh. This starts it in its own hidden
     console instead, waits for its connect line, and relays it.
 
-    Unless the client passes its own command after `--`, the session runs
-    pwsh, so the profile and psmux behave as in Windows Terminal.
+    The session always runs pwsh, so the profile and psmux behave as in
+    Windows Terminal. A command the client passes after `--` is replaced:
+    Rootshell sends `$SHELL -l`, which has no meaning on Windows.
 
     Installed by install.ps1 to ~\.local\bin\mosh-server.ps1.
 
@@ -31,9 +32,9 @@ if (-not (Test-Path -LiteralPath $moshServer)) {
 }
 
 $moshArgs = @($args | ForEach-Object { [string]$_ })
-if ($moshArgs -notcontains '--') {
-    $moshArgs += '--', ((Get-Process -Id $PID).Path -replace '\\', '/'), '-NoLogo'
-}
+$sep = [array]::IndexOf($moshArgs, '--')
+if ($sep -ge 0) { $moshArgs = @($moshArgs | Select-Object -First $sep) }
+$moshArgs += '--', ((Get-Process -Id $PID).Path -replace '\\', '/'), '-NoLogo'
 
 $log = Join-Path ([IO.Path]::GetTempPath()) "mosh-server-$PID.log"
 $logPosix = $log -replace '\\', '/'
