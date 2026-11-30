@@ -75,6 +75,8 @@ node_modules/
 /.gemini/state.json
 /.gemini/user_id
 /.claude/skills/gstack
+/.claude/skills/terminal-browser
+/.gemini/skills/terminal-browser
 /.claude/channels/telegram/bot.pid
 /.glzr/zebar/gruvbox/dist
 /.claude/.credentials.json
@@ -122,3 +124,6 @@ node_modules/
 # superfile rewrites its built-in themes on every version bump; keep only the custom one
 .config/superfile/theme/*
 !.config/superfile/theme/gruvbox-material-dark-medium.toml
+
+# rootshell push-notification sender credential, paired per machine (see .syncsecrets)
+.config/rootshell-push/config.json
