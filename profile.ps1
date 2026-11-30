@@ -665,6 +665,24 @@ if (Get-Module PSReadLine) {
     Set-PSReadLineKeyHandler -Key 'Ctrl+s' -Function ForwardSearchHistory
 }
 
+# status bar in Rex panes, the Windows counterpart of statusbar on macOS
+# (scripts/rex-statusbar.ps1). Last, so it wraps the final prompt (starship's)
+# and PSReadLine's input loop. Only in an interactive shell: not for
+# `pwsh -Command`/`-File` runs, nor when REX_NO_STATUSBAR is set.
+$rexStatusBar = Join-Path $env:USERPROFILE 'dotfiles\scripts\rex-statusbar.ps1'
+$pwshArgs = [Environment]::GetCommandLineArgs() | Select-Object -Skip 1
+$nonInteractive = $pwshArgs | Where-Object { $_ -match '^-(c|command|f|file|noni|noninteractive|encodedcommand|e|ec)$' }
+if ($env:TERM_PROGRAM -eq 'rex' -and -not $env:REX_NO_STATUSBAR -and -not $nonInteractive -and
+    $Host.Name -eq 'ConsoleHost' -and (Test-Path -LiteralPath $rexStatusBar)) {
+    try {
+        . $rexStatusBar
+        Start-RexStatusBar
+    } catch {
+        Write-Warning "rex status bar skipped: $($_.Exception.Message)"
+    }
+}
+Remove-Variable rexStatusBar, pwshArgs, nonInteractive -ErrorAction SilentlyContinue
+
 # machine-specific settings kept outside the repo (see .syncignore)
 $localProfile = Join-Path $env:USERPROFILE 'profile.local.ps1'
 if (Test-Path -LiteralPath $localProfile) { . $localProfile }
