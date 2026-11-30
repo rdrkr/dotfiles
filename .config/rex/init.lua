@@ -172,8 +172,14 @@ rex.action{
     detached[target] = nil
 
     -- A new window always starts on a new session of its own: show the
-    -- target in it instead, then remove that session. Each step waits for
-    -- the app's answer, so the switch lands in the new window.
+    -- target in it instead, then remove that session. The app answers before
+    -- the new window can take a session switch, hence the short wait.
+
+    --- Asks the app that ran this action to perform one of its actions and
+    --- waits for its answer.
+    --- @param action string the app's action
+    --- @param args table|nil the action's arguments
+    --- @return table|nil result, string|nil error
     local function perform(action, args)
       return rex.call("client.perform", {
         client_id = ctx.client_id, action = action, args = args,
@@ -181,10 +187,9 @@ rex.action{
     end
     local known = {}
     for _, id in ipairs(before) do known[id] = true end
-    local r1, e1 = perform("client.window.new")
-    rex.log("DBG new", ctx.client_id, rex.json.encode(r1 or {}), e1)
-    local r2, e2 = perform("session.select", { session_id = target })
-    rex.log("DBG select", target, rex.json.encode(r2 or {}), e2)
+    perform("client.window.new")
+    rex.exec({ "/bin/sleep", "0.5" }) -- rex.sleep is missing in config actions
+    perform("session.select", { session_id = target })
     local created = {}
     for _, id in ipairs(session_ids()) do
       if not known[id] then table.insert(created, id) end
