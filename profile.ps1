@@ -317,7 +317,8 @@ function Restore-PsmuxAfterBoot {
 
 ## over ssh or mosh, ask which psmux session to attach to (or start a new one),
 ## as .zshrc does for tmux on macOS. Leaving psmux ends the connection, like
-## `exec tmux` there; cancelling the picker leaves a plain shell.
+## `exec tmux` there; cancelling the picker leaves a plain shell. `exit` in a
+## profile only ends the profile script, hence [Environment]::Exit.
 if ($env:SSH_CONNECTION -and
     -not $env:TMUX -and
     $Host.Name -eq 'ConsoleHost' -and
@@ -334,11 +335,11 @@ if ($env:SSH_CONNECTION -and
         $psmuxPick = Select-PsmuxSession
         if ($psmuxPick -eq '+ new session') {
             & psmux new-session -s (Get-PsmuxRandomName)
-            exit
+            [Environment]::Exit(0)
         }
         elseif ($psmuxPick) {
             & psmux attach-session -t $psmuxPick
-            exit
+            [Environment]::Exit(0)
         }
     }
     catch {
