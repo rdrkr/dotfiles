@@ -521,7 +521,9 @@ fi
 ## pane, still placed in its window: when Rex closes the pane itself, the
 ## pane is gone from the layout by the time the shell exits, so nothing is
 ## closed twice. The shell is still running here, so the window closes
-## before Rex could move it to another session.
+## before Rex could move it to another session. With no window showing it,
+## Rex keeps the session once its last pane ends, empty, so a background job
+## removes it as soon as the pane is gone.
 function _rex_close_window_on_last_exit() {
   [[ "$TERM_PROGRAM" == "rex" && -n "$REX_BLOCK" && -z "$ZSH_EXECUTION_STRING" ]] || return 0
   command -v rex &>/dev/null || return 0
@@ -529,15 +531,25 @@ function _rex_close_window_on_last_exit() {
   local parent="${$(ps -o comm= -p $PPID 2>/dev/null):t}"
   [[ "$parent" == "statusbar" || "$parent" == "login" ]] || return 0
 
-  local only_pane
-  only_pane="$(rex api call session.view -s "$REX_BLOCK" 2>/dev/null |
-    jq -r '[.windows[].layers[].blocks[].block_id] == [env.REX_BLOCK]')"
-  [[ "$only_pane" == "true" ]] || return 0
+  local view session_id
+  view="$(rex api call session.view -s "$REX_BLOCK" 2>/dev/null)" || return 0
+  [[ "$(jq -r '[.windows[].layers[].blocks[].block_id] == [env.REX_BLOCK]' <<<"$view")" == "true" ]] ||
+    return 0
+  session_id="$(jq -r '.session_id' <<<"$view")"
 
   local app
   app="$(rex client ls --json 2>/dev/null | jq -r 'first(.clients[] |
     select(.info.kind == "app" and .principal.transport == "unix") | .client_id) // empty')"
   [[ -n "$app" ]] && rex -C "$app" do client.window.close &>/dev/null
+
+  ## wait (up to 10s) for this pane to end, then remove the emptied session
+  nohup /bin/sh -c '
+    i=0
+    while [ $i -lt 100 ]; do
+      n=$(rex api call session.list_blocks -s "$0" 2>/dev/null | jq ".blocks | length") || exit 0
+      [ "$n" = 0 ] && exec rex kill "$0"
+      sleep 0.1; i=$((i + 1))
+    done' "$session_id" &>/dev/null &!
 }
 add-zsh-hook zshexit _rex_close_window_on_last_exit
 

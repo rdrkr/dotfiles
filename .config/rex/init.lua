@@ -127,25 +127,28 @@ local attach_script = os.getenv("HOME") .. "/scripts/rex-attach-window.lua"
 --- Sessions whose window cmd+w closed, as session_id -> true.
 local detached = {}
 
---- Reports whether a session isn't shown in any window (see above).
+--- Reports whether a session isn't shown in any window (see above) and
+--- still has panes to show.
 --- @param session_id string the session to check
 --- @return boolean
 local function is_detached(session_id)
-  if detached[session_id] then return true end
   -- session.view only answers for an attached session; attaching returns
   -- the same view.
   local attached = rex.call("session.attach", { session_id = session_id })
   rex.call("session.detach", { session_id = session_id })
   local view = attached and attached.view
   if not view then return false end
+  local panes = 0
   for _, window in ipairs(view.windows or {}) do
     for _, layer in ipairs(window.layers or {}) do
       for _, block in ipairs(layer.blocks or {}) do
-        if block.owner then return false end
+        if block.owner and not detached[session_id] then return false end
+        panes = panes + 1
       end
     end
   end
-  return true
+  -- An empty session (no panes left) is nothing to go back to.
+  return panes > 0
 end
 
 --- Lists the ids of all sessions, in Rex's session order.
