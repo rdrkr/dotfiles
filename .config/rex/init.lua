@@ -159,6 +159,24 @@ local function session_ids()
   return ids
 end
 
+--- Picks the Rex app to open a window in: the caller when it is an app
+--- (cmd+n pressed in it), else the first app on this Mac (e.g. from the CLI).
+--- @param caller string|nil the client that ran the action
+--- @return string|nil client_id
+local function app_client(caller)
+  local list = rex.call("client.list") or {}
+  local first
+  for _, client in ipairs(list.clients or {}) do
+    local local_app = client.info and client.info.kind == "app"
+      and client.principal and client.principal.transport == "unix"
+    if local_app then
+      if client.client_id == caller then return caller end
+      first = first or client.client_id
+    end
+  end
+  return first
+end
+
 --- cmd+n: a new window on the first session no window shows, else a new
 --- session in a new window (Rex's own cmd+n).
 rex.action{
@@ -184,10 +202,10 @@ rex.action{
 
     -- The window is opened by a detached script (scripts/rex-attach-window.lua):
     -- the app answers this action's requests only after it returns.
-    rex.exec({ "/bin/sh", "-c", 'echo "$*" >> /private/tmp/claude-501/-Users-ronendruker-dotfiles/0221331e-4b38-4ab6-aa47-f372ae358b79/scratchpad/dbg.txt', "sh", tostring(ctx.client_id), target })
-    rex.exec.start({ rex_cli, "do", attach_script, "--args",
-      rex.json.encode({ client_id = ctx.client_id, session_id = target }),
-    }, { stdout = false, stderr = false })
+    rex.exec({ "/bin/sh", "-c", 'nohup "$0" do "$1" --args "$2" >/dev/null 2>&1 &',
+      rex_cli, attach_script,
+      rex.json.encode({ client_id = app_client(ctx.client_id), session_id = target }),
+    })
   end,
 }
 rex.bind("cmd+n", "window_attach_or_new")

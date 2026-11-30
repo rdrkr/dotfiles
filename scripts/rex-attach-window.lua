@@ -46,5 +46,7 @@ for id in pairs(session_set()) do
   if not before[id] then table.insert(created, id) end
 end
 if #created == 1 then
+  -- Session methods only answer for a session this script is attached to.
+  rex.call("session.attach", { session_id = created[1] })
   rex.call("session.destroy", { session_id = created[1] })
 end
