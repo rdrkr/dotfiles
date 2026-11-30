@@ -1,6 +1,7 @@
 - All functions, properties, objects must be documented in the language standard in-code documentation.
 - Never put ticket numbers (Jira keys such as `MCT-15375`, `MF-12345`, `TCL-1454`) in code comments, in any project or repo. Ticket keys belong in commit subjects and branch names only; comments describe the code itself.
 - Keep in-code comments that are not API documentation to the critical minimum, in any project or repo. API documentation (Javadoc/Doxygen/docstrings on functions, classes, objects, members, properties) stays as required above. Comments that explain a code block are written only when the reason is not obvious from reading the code: a non-obvious why, a workaround, a hidden constraint, a pitfall. Do not write comments that restate what the code plainly does.
+- Prefer data-driven, functional code in any project or activity: define the items once as a collection (list, map, table of records) in a single location, then process it generically (filter, map, loop), instead of repeating per-item code, hard-coded special cases or parallel lists that must be kept in sync. Each fact (name, version, platform, flag) lives in exactly one entry; consumers derive what they need from it.
 - Never create pull requests, in any project or repo. Only the user opens PRs. Stop after pushing the branch and hand over the branch name.
 
 ## Git: non-negotiable rules
