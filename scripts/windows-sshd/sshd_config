@@ -1,7 +1,8 @@
 # OpenSSH server config for native Windows, installed by install.ps1 to
-# C:\ProgramData\ssh\sshd_config. The login shell is MSYS2 zsh (set through
-# HKLM:\SOFTWARE\OpenSSH\DefaultShell), so ssh and mosh land in the same
-# CLANGARM64 zsh + tmux setup as the Windows Terminal "zsh" profile.
+# C:\ProgramData\ssh\sshd_config. The login shell is pwsh (set through
+# HKLM:\SOFTWARE\OpenSSH\DefaultShell). sshd runs as the signed-in user from
+# the "sshd (user)" scheduled task, not as the SYSTEM service; see
+# Install-WindowsSshServer in install.ps1.
 
 PubkeyAuthentication yes
 PasswordAuthentication no
@@ -12,13 +13,7 @@ PermitEmptyPasswords no
 # instead; that Match block is left out on purpose.
 AuthorizedKeysFile .ssh/authorized_keys
 
-# Rootshell identifies itself with LC_TERMINAL=rootshell, which ~/.zshrc uses
-# to skip its tmux auto-attach.
 AcceptEnv LANG LC_*
-
-# Makes /etc/profile build the same environment as
-# "msys2_shell.cmd -clangarm64 -full-path -here".
-SetEnv MSYSTEM=CLANGARM64 MSYS2_PATH_TYPE=inherit CHERE_INVOKING=1
 
 ClientAliveInterval 30
 ClientAliveCountMax 4
