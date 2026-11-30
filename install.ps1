@@ -1784,6 +1784,101 @@ function Disable-SmartAppControl {
     }
 }
 
+function Install-WindowsSshServer {
+    <#
+    .SYNOPSIS
+        Sets up ssh and mosh access to this machine, landing in pwsh.
+    .DESCRIPTION
+        Mirrors the macOS setup used from the Rootshell phone app: key-only
+        ssh into the normal shell (pwsh + psmux here), and mosh on top of it.
+
+        The OpenSSH server runs as the signed-in user from the "sshd (user)"
+        scheduled task rather than as the SYSTEM sshd service, which is
+        disabled: the service cannot create a logon token for an Entra ID
+        account that authenticates with a key (LsaLogonUser fails with
+        ERROR_NO_SUCH_DOMAIN). As a consequence ssh is only available while
+        the user is logged on, and only as that user.
+
+        mosh-server comes from MSYS2. Clients run `mosh-server` through pwsh,
+        which resolves it to the ~\.local\bin\mosh-server.ps1 shim; see that
+        script for why the real server cannot be started directly.
+
+        The DefaultShell registry values are written with reg.exe: the
+        PowerShell registry provider is refused access to
+        HKLM:\SOFTWARE\OpenSSH when pwsh runs from its Store package.
+    #>
+    Print-Header "Setting up ssh + mosh server..."
+
+    $src = Join-Path $DotfilesDir 'scripts\windows-sshd'
+    $sshdExe = Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe'
+    $pwsh = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe'
+    $taskName = 'sshd (user)'
+
+    if ($DryRun) {
+        Print-Warning "`[DRY RUN`] Would install OpenSSH.Server and MSYS2 mosh, install $src\sshd_config, set pwsh as the ssh shell, replace the sshd service with the '$taskName' logon task, open UDP 60000-61000 for mosh-server and install the mosh-server shim."
+        return
+    }
+
+    try {
+        if (-not (Test-Path -LiteralPath $sshdExe)) {
+            Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' -ErrorAction Stop | Out-Null
+        }
+
+        $pacmanExe = 'C:\msys64\usr\bin\pacman.exe'
+        if (Test-Path -LiteralPath $pacmanExe) {
+            & $pacmanExe -S --noconfirm --needed mosh
+        }
+        else {
+            Print-Warning "MSYS2 pacman not found; mosh will not work until 'pacman -S mosh' is run."
+        }
+
+        $sshDir = Join-Path $env:ProgramData 'ssh'
+        New-Item -ItemType Directory -Path (Join-Path $sshDir 'logs') -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $src 'sshd_config') -Destination (Join-Path $sshDir 'sshd_config') -Force
+
+        reg.exe add 'HKLM\SOFTWARE\OpenSSH' /v DefaultShell /t REG_SZ /d $pwsh /f | Out-Null
+        reg.exe add 'HKLM\SOFTWARE\OpenSSH' /v DefaultShellCommandOption /t REG_SZ /d '-c' /f | Out-Null
+
+        if (Get-Service sshd -ErrorAction SilentlyContinue) {
+            Stop-Service sshd -ErrorAction SilentlyContinue
+            Set-Service sshd -StartupType Disabled
+        }
+
+        $user = "$env:USERDOMAIN\$env:USERNAME"
+        $action = New-ScheduledTaskAction -Execute (Join-Path $env:WINDIR 'System32\conhost.exe') `
+            -Argument "--headless `"$pwsh`" -NoProfile -NonInteractive -File `"$(Join-Path $src 'sshd-run.ps1')`""
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+        $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+            -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -MultipleInstances IgnoreNew
+        Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal `
+            -Settings $settings -Force `
+            -Description 'OpenSSH server running as the signed-in user. Managed by dotfiles install.ps1.' | Out-Null
+
+        if (-not (Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue)) {
+            New-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -DisplayName 'OpenSSH SSH Server (sshd)' `
+                -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow -Profile Private, Domain | Out-Null
+        }
+        if (-not (Get-NetFirewallRule -Name 'mosh-server-udp' -ErrorAction SilentlyContinue)) {
+            New-NetFirewallRule -Name 'mosh-server-udp' -DisplayName 'mosh-server (UDP 60000-61000)' `
+                -Direction Inbound -Protocol UDP -LocalPort 60000-61000 -Program 'C:\msys64\usr\bin\mosh-server.exe' `
+                -Action Allow -Profile Private, Domain | Out-Null
+        }
+
+        $binDir = Join-Path $env:USERPROFILE '.local\bin'
+        New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $src 'mosh-server.ps1') -Destination (Join-Path $binDir 'mosh-server.ps1') -Force
+
+        if ((Get-ScheduledTask -TaskName $taskName).State -ne 'Running') {
+            Start-ScheduledTask -TaskName $taskName
+        }
+        Print-Success "ssh + mosh server ready. Add client public keys to $env:USERPROFILE\.ssh\authorized_keys."
+    }
+    catch {
+        Print-Error "Failed to set up ssh + mosh server: $($_.Exception.Message)"
+    }
+}
+
 # --- Restore ---
 function Invoke-Restore {
     <#
@@ -1993,6 +2088,9 @@ function Invoke-Restore {
     } else {
         Print-Warning "MSYS2 pacman not found at $pacmanExe. Skipping tmux and zsh installation."
     }
+
+    # 8c. ssh + mosh server (needs MSYS2 for mosh)
+    Install-WindowsSshServer
 
     # 9. Install WSL with the latest Ubuntu.
     # Two-phase install. On a fresh Windows box, `wsl --install -d Ubuntu`
