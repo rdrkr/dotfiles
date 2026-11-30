@@ -1,13 +1,13 @@
 #!/bin/sh
 # rex-statusbar-prefix.sh - shows or clears the tmux-prefix indicator in the
-# statusbar of one Rex pane: the session segment turns red while ctrl+a is
+# statusbar of one Rex pane: the user segment turns red while ctrl+a is
 # pending, as tmux's status line did.
 #
 # Usage: rex-statusbar-prefix.sh PID on|off
 #   PID     the pid of the pane's child process (Rex's `process` method,
 #           .child.pid); statusbar is that process or one of its children
 #   on|off  "on" sets the bar's `status` line to the running status, whose
-#           template draws the session segment red; "off" sets it back
+#           template draws the user segment red; "off" sets it back
 #
 # Called from ~/.config/rex/init.lua. A pane without statusbar (started with
 # REX_NO_STATUSBAR=1) is left alone. statusbar's own `update` only works from

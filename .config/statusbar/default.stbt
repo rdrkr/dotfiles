@@ -1,7 +1,7 @@
 # statusbar theme for Rex panes, modelled on the tmux status line
 # (.config/tmux/tmux.conf: catppuccin rounded modules, Gruvbox Dark palette).
 #
-# Left: Rex session label, user, current directory.
+# Left: user (green; red while the tmux prefix is pending), current directory.
 # Right: memory free (macOS memory_pressure, as tmux showed it) and CPU usage.
 #
 # The directory is the line's value, pushed by the zsh hook in .zshrc
@@ -16,7 +16,6 @@ crust = #1d2021
 surface0 = #3c3836
 purple = #d3869b
 red = #fb4934
-sky = #83a598
 orange = #fe8019
 yellow = #fabd2f
 green = #b8bb26
@@ -26,18 +25,16 @@ blue = #458588
 # icon in a coloured cap, text on surface0.
 [line.status]
 default = "#(command:sb.cwd)"
-text = "#[fg=green,bg=bg]#[fg=crust,bg=green] #[fg=fg,bg=surface0] #(command:sb.session) #[fg=surface0,bg=bg] "
-text .= "#[fg=sky,bg=bg]#[fg=crust,bg=sky] #[fg=fg,bg=surface0] rdrkr #[fg=surface0,bg=bg] "
+text = "#[fg=green,bg=bg]#[fg=crust,bg=green] #[fg=fg,bg=surface0] rdrkr #[fg=surface0,bg=bg] "
 text .= "#[fg=orange,bg=bg]#[fg=crust,bg=orange] #[fg=fg,bg=surface0] #(value) #[fg=surface0,bg=bg]"
 text .= "#[default]#(fill: )"
 text .= "#[fg=yellow,bg=bg]#[fg=crust,bg=yellow]󰍛 #[fg=fg,bg=surface0] #(command:sb.mem) #[fg=surface0,bg=bg] "
 text .= "#[fg=blue,bg=bg]#[fg=crust,bg=blue] #[fg=fg,bg=surface0] #(command:sb.cpu) #[fg=surface0,bg=bg]#[default]"
 
-# While the tmux prefix (ctrl+a) is pending, the session segment turns red, as
-# tmux's did. Rex's init.lua sets the line's status to running on ctrl+a and
+# While the tmux prefix (ctrl+a) is pending, the user segment turns red, as
+# tmux's session segment did. Rex's init.lua sets the line's status to running on ctrl+a and
 # back to normal after the next key (scripts/rex-statusbar-prefix.sh).
-running = "#[fg=red,bg=bg]#[fg=crust,bg=red] #[fg=fg,bg=surface0] #(command:sb.session) #[fg=surface0,bg=bg] "
-running .= "#[fg=sky,bg=bg]#[fg=crust,bg=sky] #[fg=fg,bg=surface0] rdrkr #[fg=surface0,bg=bg] "
+running = "#[fg=red,bg=bg]#[fg=crust,bg=red] #[fg=fg,bg=surface0] rdrkr #[fg=surface0,bg=bg] "
 running .= "#[fg=orange,bg=bg]#[fg=crust,bg=orange] #[fg=fg,bg=surface0] #(value) #[fg=surface0,bg=bg]"
 running .= "#[default]#(fill: )"
 running .= "#[fg=yellow,bg=bg]#[fg=crust,bg=yellow]󰍛 #[fg=fg,bg=surface0] #(command:sb.mem) #[fg=surface0,bg=bg] "
@@ -51,10 +48,6 @@ done = "#[fg=surface0]·#[default] #[fg=fg,bold]#(name)#[default] › #(value)#(
 success = "#[fg=green]✔#[default] #[fg=fg,bold]#(name)#[default] › #(value)#(fill: )"
 failed = "#[fg=#fb4934]✗#[default] #[fg=fg,bold]#(name)#[default] › #(value)#(fill: )#[fg=#fb4934]failed#[default]"
 
-# Label of the Rex session holding this pane ($REX_BLOCK names it).
-[command.sb.session]
-run = rex api call session.view -s "$REX_BLOCK" 2>/dev/null | jq -r '.label // empty'
-interval = 5
 
 # Fallback directory until the shell hook reports one: "~" in $HOME, else the basename.
 [command.sb.cwd]

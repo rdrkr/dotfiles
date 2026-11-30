@@ -513,24 +513,21 @@ if command -v statusbar &>/dev/null; then
   fi
 fi
 
-# Rex: when the last shell of the last session exits (ctrl-d or `exit`),
-# close the app window too. Closing the last tab of a session only ends that
-# session, and Rex moves the window to another open session; with none left,
-# the window would otherwise stay open on a fresh session.
+# Rex: when a session's last shell exits (ctrl-d or `exit`), the session
+# ends; close its app window too, as a Ghostty window closed with its tmux
+# session, instead of letting Rex move the window to another session.
 ## Only the pane's own shell counts (its parent is statusbar, or login when
-## statusbar is off), not a nested `zsh`. The server must hold just this one
-## session, with just this pane still placed in it: when Rex closes the pane
-## itself, the pane is gone from the layout by the time the shell exits, so
-## nothing is closed twice. The shell is still running here, so the window
-## closes before Rex could open a new session in it.
+## statusbar is off), not a nested `zsh`. The session must hold just this
+## pane, still placed in its window: when Rex closes the pane itself, the
+## pane is gone from the layout by the time the shell exits, so nothing is
+## closed twice. The shell is still running here, so the window closes
+## before Rex could move it to another session.
 function _rex_close_window_on_last_exit() {
   [[ "$TERM_PROGRAM" == "rex" && -n "$REX_BLOCK" && -z "$ZSH_EXECUTION_STRING" ]] || return 0
   command -v rex &>/dev/null || return 0
 
   local parent="${$(ps -o comm= -p $PPID 2>/dev/null):t}"
   [[ "$parent" == "statusbar" || "$parent" == "login" ]] || return 0
-
-  [[ "$(rex ls --json 2>/dev/null | jq -r '.sessions | length')" == "1" ]] || return 0
 
   local only_pane
   only_pane="$(rex api call session.view -s "$REX_BLOCK" 2>/dev/null |

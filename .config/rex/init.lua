@@ -13,7 +13,7 @@
 --
 -- ctrl+a (`set -g prefix ^A`) enters the exclusive key mode "tmux" for one
 -- shortcut, instead of being a plain key sequence, so that the status bar
--- can show it: the session segment turns red while the prefix is pending and
+-- can show it: the user segment turns red while the prefix is pending and
 -- green again after the next key, as tmux's status line did. Escape cancels.
 -- Keys the mode doesn't bind do nothing, like unbound keys after tmux's prefix.
 
@@ -100,10 +100,118 @@ rex.bind("cmd+alt+right", "client.tab.next")
 rex.bind("ctrl+tab", "client.tab.next")
 rex.bind("ctrl+shift+tab", "client.tab.previous")
 
---- cmd+w closes the window and cmd+shift+w does what cmd+w did by default
---- (close the focused pane, else the tab, else the window) - swapped from
---- Rex's defaults. Closing a window leaves its sessions running.
-rex.bind("cmd+w", "client.window.close")
+------------------------------------------------------------------------------
+-- Windows and sessions, as with Ghostty + tmux
+------------------------------------------------------------------------------
+--
+-- Each Ghostty window ran tmux, which attached to the oldest detached session
+-- or started a new one (_tmux_attach_local in .zshrc). Here:
+-- * cmd+n opens a window on the first session no window shows, or a new one.
+-- * cmd+w closes the window; its session keeps running, ready for cmd+n.
+-- * Exiting a session's last shell ends the session and closes its window
+--   (_rex_close_window_on_last_exit in .zshrc).
+--
+-- Rex doesn't say which sessions a window shows. A session counts as not
+-- shown when none of its panes was ever claimed by a client (no window
+-- displayed it), or when cmd+w closed the window showing it. A window closed
+-- some other way keeps its session counted as shown, so cmd+n starts a new
+-- session rather than showing one session in two windows.
+
+--- Sessions whose window cmd+w closed, as session_id -> true.
+local detached = {}
+
+--- Reports whether a session isn't shown in any window (see above).
+--- @param session_id string the session to check
+--- @return boolean
+local function is_detached(session_id)
+  if detached[session_id] then return true end
+  local view = rex.call("session.view", { session_id = session_id })
+  if not view then return false end
+  for _, window in ipairs(view.windows or {}) do
+    for _, layer in ipairs(window.layers or {}) do
+      for _, block in ipairs(layer.blocks or {}) do
+        if block.owner then return false end
+      end
+    end
+  end
+  return true
+end
+
+--- Lists the ids of all sessions, in Rex's session order.
+--- @return string[]
+local function session_ids()
+  local ids = {}
+  local list = rex.call("session.list") or {}
+  for _, session in ipairs(list.sessions or {}) do
+    table.insert(ids, session.session_id)
+  end
+  return ids
+end
+
+--- cmd+n: a new window on the first session no window shows, else a new
+--- session in a new window (Rex's own cmd+n).
+rex.action{
+  name = "window_attach_or_new",
+  title = "New Window (Attach to Detached Session)",
+  description = "Open a window on a session no window shows, or on a new session.",
+  category = "Window",
+  --- @param ctx table the action context; ctx.session_id is the current window's
+  run = function(ctx)
+    local before = session_ids()
+    local target
+    for _, id in ipairs(before) do
+      if id ~= ctx.session_id and is_detached(id) then
+        target = id
+        break
+      end
+    end
+    if not target then
+      rex.client.queue("session.new")
+      return
+    end
+    detached[target] = nil
+
+    -- A new window always starts on a new session of its own: show the
+    -- target in it instead, then remove that session. Each step waits for
+    -- the app's answer, so the switch lands in the new window.
+    local function perform(action, args)
+      return rex.call("client.perform", {
+        client_id = ctx.client_id, action = action, args = args,
+      })
+    end
+    local known = {}
+    for _, id in ipairs(before) do known[id] = true end
+    local r1, e1 = perform("client.window.new")
+    rex.log("DBG new", ctx.client_id, rex.json.encode(r1 or {}), e1)
+    local r2, e2 = perform("session.select", { session_id = target })
+    rex.log("DBG select", target, rex.json.encode(r2 or {}), e2)
+    local created = {}
+    for _, id in ipairs(session_ids()) do
+      if not known[id] then table.insert(created, id) end
+    end
+    if #created == 1 then
+      rex.call("session.destroy", { session_id = created[1] })
+    end
+  end,
+}
+rex.bind("cmd+n", "window_attach_or_new")
+
+--- cmd+w: close the window, leaving its session for cmd+n to show again.
+rex.action{
+  name = "window_close_detach",
+  title = "Close Window (Keep Session)",
+  description = "Close the window; its session keeps running for cmd+n.",
+  category = "Window",
+  --- @param ctx table the action context; ctx.session_id is the window's session
+  run = function(ctx)
+    if ctx.session_id then detached[ctx.session_id] = true end
+    rex.client.queue("client.window.close")
+  end,
+}
+rex.bind("cmd+w", "window_close_detach")
+
+--- cmd+shift+w does what cmd+w does by default: close the focused pane, else
+--- the tab, else the window.
 rex.bind("cmd+shift+w", "client.close")
 
 --- Saves the focused pane's screen and scrollback to a text file and opens
