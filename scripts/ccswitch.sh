@@ -8,6 +8,15 @@ set -euo pipefail
 # Configuration
 readonly BACKUP_DIR="$HOME/.claude-switch-backup"
 readonly SEQUENCE_FILE="$BACKUP_DIR/sequence.json"
+readonly CLAUDE_SETTINGS="$HOME/.claude/settings.json"
+
+# GitHub Copilot provider (copilot-proxy-api, github.com/voidsteed/copilot-proxy-api)
+readonly COPILOT_PORT="${CC3_PORT:-4141}"
+readonly COPILOT_URL="http://127.0.0.1:${COPILOT_PORT}"
+readonly COPILOT_OPUS_MODEL="${CC3_MODEL:-claude-opus-5.5}"
+readonly COPILOT_TOKEN_FILE="$HOME/.local/share/copilot-proxy-api/github_token"
+readonly COPILOT_LOG="$HOME/.cache/copilot-proxy-api.log"
+readonly ANTHROPIC_DEFAULT_URL="https://api.anthropic.com"
 
 # Container detection
 is_running_in_container() {
@@ -228,6 +237,97 @@ deploy_usage_scripts() {
 }
 
 # Claude Code process detection (Node.js app)
+
+##
+# Points every Claude Code session (running ones included) at a provider.
+#
+# Claude Code hot-applies changed `env` values from ~/.claude/settings.json to
+# running sessions, but a key that is removed keeps its old value in the
+# process, so the Anthropic provider is restored by overwriting the keys with
+# their first-party values, never by deleting them. The file is rewritten in
+# place so the dotfiles hardlink/symlink survives, and only when it changes.
+##
+set_provider_env() {
+    local provider="$1" base_url token
+    if [[ "$provider" == "copilot" ]]; then
+        base_url="$COPILOT_URL"
+        token="copilot-proxy"
+    else
+        base_url="$ANTHROPIC_DEFAULT_URL"
+        token=""
+    fi
+    [[ -f "$CLAUDE_SETTINGS" ]] || echo '{}' > "$CLAUDE_SETTINGS"
+    node -e '
+        const fs = require("fs");
+        const [file, url, token] = process.argv.slice(1);
+        const text = fs.readFileSync(file, "utf8");
+        const json = JSON.parse(text);
+        json.env = { ...(json.env || {}), ANTHROPIC_BASE_URL: url, ANTHROPIC_AUTH_TOKEN: token };
+        const out = JSON.stringify(json, null, 2) + "\n";
+        if (out !== text) fs.writeFileSync(file, out);
+    ' "$CLAUDE_SETTINGS" "$base_url" "$token"
+}
+
+# Records the active provider ("copilot" or null) in sequence.json
+set_provider_state() {
+    local provider="$1" updated
+    updated=$(jq --arg p "$provider" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+        .provider = (if $p == "copilot" then "copilot" else null end) |
+        .lastUpdated = $now
+    ' "$SEQUENCE_FILE")
+    write_json "$SEQUENCE_FILE" "$updated"
+}
+
+is_copilot_active() {
+    [[ -f "$SEQUENCE_FILE" ]] && [[ "$(jq -r '.provider // empty' "$SEQUENCE_FILE")" == "copilot" ]]
+}
+
+# The Copilot slot number shown by --list and the status line: one past the
+# highest account number, so it reads as "3" next to accounts 1 and 2
+copilot_slot() {
+    jq -r '(.accounts | keys | map(tonumber) | max // 0) + 1' "$SEQUENCE_FILE"
+}
+
+is_copilot_proxy_up() {
+    curl -s -o /dev/null --max-time 1 "$COPILOT_URL/"
+}
+
+# Starts copilot-proxy-api in the background (signing in to GitHub first if needed)
+ensure_copilot_proxy() {
+    is_copilot_proxy_up && return 0
+    if ! command -v npx >/dev/null 2>&1; then
+        echo "Error: npx (Node.js) is required to run copilot-proxy-api"
+        exit 1
+    fi
+    if [[ ! -s "$COPILOT_TOKEN_FILE" ]]; then
+        echo "Signing in to GitHub for Copilot (one time)..."
+        npx -y copilot-proxy-api@latest auth || exit 1
+    fi
+    echo "Starting copilot-proxy-api on port $COPILOT_PORT (log: $COPILOT_LOG)..."
+    mkdir -p "$(dirname "$COPILOT_LOG")"
+    COPILOT_OVERRIDE_OPUS="$COPILOT_OPUS_MODEL" \
+        nohup npx -y copilot-proxy-api@latest start --port "$COPILOT_PORT" >"$COPILOT_LOG" 2>&1 </dev/null &
+    disown 2>/dev/null || true
+    local i
+    for i in {1..60}; do
+        is_copilot_proxy_up && return 0
+        sleep 0.5
+    done
+    echo "Error: copilot-proxy-api did not start, see $COPILOT_LOG"
+    exit 1
+}
+
+# Switches all sessions to GitHub Copilot. The OAuth credentials of the active
+# account stay in place untouched, so switching back is just a provider flip.
+cmd_switch_to_copilot() {
+    ensure_copilot_proxy
+    set_provider_env copilot
+    set_provider_state copilot
+    echo "Switched to Account-$(copilot_slot) (GitHub Copilot, $COPILOT_OPUS_MODEL via $COPILOT_URL)"
+    cmd_list
+    echo ""
+}
+
 is_claude_running() {
     ps -eo pid,comm,args | awk '$2 == "claude" || $3 == "claude" {exit 0} END {exit 1}'
 }
@@ -590,15 +690,20 @@ cmd_list() {
     fi
     
     echo "Accounts:"
-    jq -r --arg active "$active_account_num" '
+    jq -r --arg active "$active_account_num" --arg copilot "$(is_copilot_active && echo 1)" '
         .sequence[] as $num |
         .accounts["\($num)"] |
         if "\($num)" == $active then
-            "  \($num): \(.email) (active)"
+            if $copilot == "1" then "  \($num): \(.email) (signed in)" else "  \($num): \(.email) (active)" end
         else
             "  \($num): \(.email)"
         end
     ' "$SEQUENCE_FILE"
+    if is_copilot_active; then
+        echo "  $(copilot_slot): GitHub Copilot ($COPILOT_OPUS_MODEL) (active)"
+    else
+        echo "  $(copilot_slot): GitHub Copilot ($COPILOT_OPUS_MODEL)"
+    fi
 }
 
 # Switch to next account
@@ -633,7 +738,7 @@ cmd_switch() {
     active_account=$(jq -r '.activeAccountNumber' "$SEQUENCE_FILE")
     sequence=($(jq -r '.sequence[]' "$SEQUENCE_FILE"))
     
-    # Find next account in sequence
+    # Find next account in sequence (GitHub Copilot is the last stop of the rotation)
     local next_account current_index=0
     for i in "${!sequence[@]}"; do
         if [[ "${sequence[i]}" == "$active_account" ]]; then
@@ -641,8 +746,17 @@ cmd_switch() {
             break
         fi
     done
-    
-    next_account="${sequence[$(((current_index + 1) % ${#sequence[@]}))]}"
+
+    if is_copilot_active; then
+        perform_switch "${sequence[0]}"
+        return
+    fi
+    if (( current_index + 1 >= ${#sequence[@]} )); then
+        cmd_switch_to_copilot
+        return
+    fi
+
+    next_account="${sequence[$((current_index + 1))]}"
     
     perform_switch "$next_account"
 }
@@ -662,8 +776,11 @@ cmd_switch_to() {
         exit 1
     fi
     
-    # Handle email vs numeric identifier
-    if [[ "$identifier" =~ ^[0-9]+$ ]]; then
+    # Handle copilot vs email vs numeric identifier
+    if [[ "$identifier" == "copilot" || "$identifier" == "$(copilot_slot)" ]]; then
+        cmd_switch_to_copilot
+        return
+    elif [[ "$identifier" =~ ^[0-9]+$ ]]; then
         target_account="$identifier"
     else
         # Validate email format
@@ -753,6 +870,10 @@ perform_switch() {
     
     write_json "$SEQUENCE_FILE" "$updated_sequence"
 
+    # Leave GitHub Copilot mode (no-op when already on the Anthropic provider)
+    set_provider_env anthropic
+    set_provider_state anthropic
+
     # Keep all usage-fetch scripts deployed (active + per-account backups)
     deploy_usage_scripts
 
@@ -774,9 +895,13 @@ show_usage() {
     echo "  --add-account                    Add current account to managed accounts"
     echo "  --remove-account <num|email>    Remove account by number or email"
     echo "  --list                           List all managed accounts"
-    echo "  --switch                         Rotate to next account in sequence"
-    echo "  --switch-to <num|email>          Switch to specific account number or email"
+    echo "  --switch                         Rotate to next account in sequence (GitHub Copilot last)"
+    echo "  --switch-to <num|email|copilot>  Switch to specific account number or email, or GitHub Copilot"
     echo "  --help                           Show this help message"
+    echo ""
+    echo "GitHub Copilot runs through a local copilot-proxy-api (started on demand,"
+    echo "port \$CC3_PORT or 4141, opus model \$CC3_MODEL or claude-opus-5.5). Switching"
+    echo "updates the env of ~/.claude/settings.json, which running sessions pick up."
     echo ""
     echo "Examples:"
     echo "  $0 --add-account"
