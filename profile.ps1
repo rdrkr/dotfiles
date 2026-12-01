@@ -570,55 +570,9 @@ function ccl { ccs --list }
 function cc1 { ccs --switch-to 1; cc @args }
 function cc2 { ccs --switch-to 2; cc @args }
 
-# cc3: Claude Code through GitHub Copilot via copilot-proxy-api (github.com/voidsteed/copilot-proxy-api)
-function cc3 {
-    <#
-    .SYNOPSIS
-        Runs Claude Code against GitHub Copilot through a local copilot-proxy-api.
-    .DESCRIPTION
-        Starts the proxy hidden in the background on first use (log: ~\.cache\copilot-proxy-api.log).
-        Override models with $env:CC3_MODEL / $env:CC3_SMALL_MODEL and the port with $env:CC3_PORT.
-        The ANTHROPIC_* variables are set only for this call. Stop the proxy with cc3-stop.
-    #>
-    $port = if ($env:CC3_PORT) { $env:CC3_PORT } else { 4141 }
-    $url = "http://127.0.0.1:$port"
-    $test = {
-        try { $null = Invoke-WebRequest "$url/" -TimeoutSec 1 -UseBasicParsing; $true }
-        catch { [bool]$_.Exception.Response }
-    }
-    if (-not (& $test)) {
-        $token = "$HOME\.local\share\copilot-proxy-api\github_token"
-        if (-not (Test-Path $token) -or (Get-Item $token).Length -eq 0) {
-            Write-Host "cc3: authenticating with GitHub (one time)..."
-            npx -y copilot-proxy-api@latest auth
-            if ($LASTEXITCODE -ne 0) { return }
-        }
-        Write-Host "cc3: starting copilot-proxy-api on port $port..."
-        $log = "$HOME\.cache\copilot-proxy-api.log"
-        $null = New-Item -ItemType Directory -Force (Split-Path $log)
-        Start-Process cmd.exe -WindowStyle Hidden -ArgumentList "/c npx -y copilot-proxy-api@latest start --port $port > `"$log`" 2>&1"
-        foreach ($i in 1..60) { if (& $test) { break }; Start-Sleep -Milliseconds 500 }
-        if (-not (& $test)) { Write-Error "cc3: proxy did not start, see $log"; return }
-    }
-    $small = if ($env:CC3_SMALL_MODEL) { $env:CC3_SMALL_MODEL } else { 'claude-sonnet-5' }
-    $vars = @{
-        ANTHROPIC_BASE_URL                       = $url
-        ANTHROPIC_AUTH_TOKEN                     = 'dummy'
-        ANTHROPIC_MODEL                          = if ($env:CC3_MODEL) { $env:CC3_MODEL } else { 'claude-opus-5' }
-        ANTHROPIC_SMALL_FAST_MODEL               = $small
-        ANTHROPIC_DEFAULT_HAIKU_MODEL            = $small
-        DISABLE_NON_ESSENTIAL_MODEL_CALLS        = '1'
-        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'
-    }
-    $saved = @{}
-    foreach ($k in $vars.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); Set-Item "env:$k" $vars[$k] }
-    try { claude --dangerously-skip-permissions @args }
-    finally {
-        foreach ($k in $saved.Keys) {
-            if ($null -eq $saved[$k]) { Remove-Item "env:$k" -ErrorAction SilentlyContinue } else { Set-Item "env:$k" $saved[$k] }
-        }
-    }
-}
+# cc3: GitHub Copilot (claude-opus-5.5) through a local copilot-proxy-api, switched like
+# an account: running sessions follow it too (see scripts\ccswitch.ps1)
+function cc3 { ccs --switch-to copilot; cc @args }
 # stop the background proxy started by cc3
 function cc3-stop {
     Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" |

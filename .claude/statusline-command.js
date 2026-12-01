@@ -162,7 +162,16 @@ if (existsSync(seqPath)) {
 }
 
 let account_text = '';
-if (show_account === 1 && sequenceData) {
+// GitHub Copilot mode (ccswitch --switch-to copilot / cc3): the OAuth account stays
+// signed in underneath, so it keeps its usage line while Copilot is shown as active
+const copilot_active = !!(sequenceData && sequenceData.provider === 'copilot');
+const copilot_slot = sequenceData && sequenceData.accounts
+  ? Math.max(0, ...Object.keys(sequenceData.accounts).map(Number)) + 1
+  : 1;
+const copilot_prefix = `${copilot_slot}-copilot`;
+if (show_account === 1 && copilot_active) {
+  account_text = `${PURPLE}${copilot_prefix}${RESET}`;
+} else if (show_account === 1 && sequenceData) {
   const active_account = sequenceData.activeAccountNumber;
   if (active_account && sequenceData.accounts && sequenceData.accounts[active_account]) {
     const email = sequenceData.accounts[active_account].email;
@@ -204,8 +213,9 @@ if (model_text) line1_parts.push(model_text);
 if (branch_text) line1_parts.push(branch_text);
 let line1_str = line1_parts.join(separator);
 
-function format_usage_str(util, resets_at, is_weekly, acc_prefix, acc_color, connector) {
-  let label = is_weekly ? 'w' : 's';
+function format_usage_str(util, resets_at, is_weekly, acc_prefix, acc_color, connector, label_override) {
+  let label = label_override || (is_weekly ? 'w' : 's');
+  let is_monthly = label_override === 'p';
   let bar_flag = is_weekly ? show_weekly_bar : show_bar;
   let reset_flag = is_weekly ? show_weekly_reset : show_reset;
 
@@ -277,7 +287,10 @@ function format_usage_str(util, resets_at, is_weekly, acc_prefix, acc_color, con
         const h12 = h24 % 12 || 12;
         const ampm = h24 >= 12 ? 'PM' : 'AM';
 
-        if (is_weekly) {
+        if (is_monthly) {
+          const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+          reset_time = `${monthNames[dateObj.getMonth()]} ${dateObj.getDate()}`;
+        } else if (is_weekly) {
           if (is24) {
             reset_time = `${dayNames[dateObj.getDay()]} ${pad(h24)}:${m}`;
           } else {
@@ -308,6 +321,34 @@ function format_usage_str(util, resets_at, is_weekly, acc_prefix, acc_color, con
 }
 
 let usage_lines = [];
+
+/**
+ * Returns "<used%>|<reset date>" for GitHub Copilot premium requests, read from
+ * copilot-proxy-api's /usage endpoint and cached for a minute (the proxy calls
+ * GitHub on every request), or '' when the proxy is unreachable.
+ */
+function fetch_copilot_usage() {
+  const cachePath = join(process.env.HOME, '.claude-switch-backup/copilot-usage.json');
+  try {
+    const cached = JSON.parse(readFileSync(cachePath, 'utf8'));
+    if (Date.now() - cached.at < 60000) return cached.result;
+  } catch (e) { }
+  let result = '';
+  try {
+    const base = (process.env.ANTHROPIC_BASE_URL || `http://127.0.0.1:${process.env.CC3_PORT || 4141}`).replace(/\/+$/, '');
+    const nullDev = process.platform === 'win32' ? '2>NUL' : '2>/dev/null';
+    const usage = JSON.parse(execSync(`curl -s --max-time 2 "${base}/usage" ${nullDev}`).toString());
+    const premium = usage.quota_snapshots && usage.quota_snapshots.premium_interactions;
+    if (premium) {
+      const used = premium.unlimited ? 0 : Math.round(100 - premium.percent_remaining);
+      result = `${Math.max(0, used)}|${usage.quota_reset_date || ''}`;
+    }
+  } catch (e) { }
+  try {
+    require('fs').writeFileSync(cachePath, JSON.stringify({ at: Date.now(), result }));
+  } catch (e) { }
+  return result;
+}
 
 function process_result(swift_result, prefix, p_color, connector) {
   let utilization = 'ERROR';
@@ -380,8 +421,19 @@ if (show_usage === 1 || show_weekly_usage === 1) {
 
     let colors = [BLUE, GREEN, YELLOW, PURPLE];
     let color_idx = 0;
-    let num_accounts = ordered_accounts.length;
+    let num_accounts = ordered_accounts.length + (copilot_active ? 1 : 0);
     let count = 0;
+
+    if (copilot_active) {
+      max_len = Math.max(max_len, copilot_prefix.length);
+      count++;
+      const parts = fetch_copilot_usage().split('|');
+      const util = parts[0] === '' ? 'ERROR' : parts[0];
+      const pad_len = max_len - copilot_prefix.length;
+      usage_lines.push(format_usage_str(util, parts[1] || '', 0,
+        copilot_prefix + ' '.repeat(Math.max(0, pad_len)), PURPLE,
+        num_accounts === 1 ? '└─' : '├─', 'p') + RESET);
+    }
 
     for (let acc of ordered_accounts) {
       count++;

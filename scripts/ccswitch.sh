@@ -736,7 +736,7 @@ cmd_switch() {
     
     local active_account sequence
     active_account=$(jq -r '.activeAccountNumber' "$SEQUENCE_FILE")
-    sequence=($(jq -r '.sequence[]' "$SEQUENCE_FILE"))
+    sequence=($(jq -r '.sequence[]' "$SEQUENCE_FILE" | tr -d '\r'))
     
     # Find next account in sequence (GitHub Copilot is the last stop of the rotation)
     local next_account current_index=0

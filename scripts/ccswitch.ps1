@@ -13,6 +13,15 @@ $ErrorActionPreference = 'Stop'
 # Configuration
 $script:BACKUP_DIR    = Join-Path $HOME '.claude-switch-backup'
 $script:SEQUENCE_FILE = Join-Path $script:BACKUP_DIR 'sequence.json'
+$script:CLAUDE_SETTINGS = Join-Path $HOME '.claude' 'settings.json'
+
+# GitHub Copilot provider (copilot-proxy-api, github.com/voidsteed/copilot-proxy-api)
+$script:COPILOT_PORT       = if ($env:CC3_PORT) { $env:CC3_PORT } else { '4141' }
+$script:COPILOT_URL        = "http://127.0.0.1:$($script:COPILOT_PORT)"
+$script:COPILOT_OPUS_MODEL = if ($env:CC3_MODEL) { $env:CC3_MODEL } else { 'claude-opus-5.5' }
+$script:COPILOT_TOKEN_FILE = Join-Path $HOME '.local' 'share' 'copilot-proxy-api' 'github_token'
+$script:COPILOT_LOG        = Join-Path $HOME '.cache' 'copilot-proxy-api.log'
+$script:ANTHROPIC_DEFAULT_URL = 'https://api.anthropic.com'
 
 # ─────────────────────────────────────────────
 # Platform detection
@@ -346,6 +355,115 @@ function Resolve-AccountIdentifier {
 }
 
 # ─────────────────────────────────────────────
+# GitHub Copilot provider
+# ─────────────────────────────────────────────
+function Set-ProviderEnv {
+    <#
+    .SYNOPSIS
+        Points every Claude Code session (running ones included) at a provider.
+    .DESCRIPTION
+        Claude Code hot-applies changed env values from ~/.claude/settings.json to
+        running sessions, but a removed key keeps its old value in the process, so
+        the Anthropic provider is restored by overwriting the keys with their
+        first-party values, never by deleting them. node rewrites the file in place
+        (keeping the dotfiles hardlink/symlink and its exact formatting) and only
+        when something changed.
+    #>
+    param([ValidateSet('copilot', 'anthropic')][string]$Provider)
+    if ($Provider -eq 'copilot') { $url = $script:COPILOT_URL; $token = 'copilot-proxy' }
+    else { $url = $script:ANTHROPIC_DEFAULT_URL; $token = '' }
+    if (-not (Test-Path $script:CLAUDE_SETTINGS)) { Set-Content -Path $script:CLAUDE_SETTINGS -Value '{}' }
+    $js = @'
+const fs = require("fs");
+const [file, url, tokenArg] = process.argv.slice(1);
+const token = tokenArg === "-" ? "" : tokenArg;
+const text = fs.readFileSync(file, "utf8");
+const json = JSON.parse(text);
+json.env = { ...(json.env || {}), ANTHROPIC_BASE_URL: url, ANTHROPIC_AUTH_TOKEN: token };
+const out = JSON.stringify(json, null, 2) + "\n";
+if (out !== text) fs.writeFileSync(file, out);
+'@
+    # empty native arguments are dropped by older PowerShell versions; "-" stands for none
+    & node -e $js $script:CLAUDE_SETTINGS $url $(if ($token) { $token } else { '-' })
+    if ($LASTEXITCODE -ne 0) { Write-Error "Failed to update $($script:CLAUDE_SETTINGS)"; exit 1 }
+}
+
+function Set-ProviderState {
+    param([ValidateSet('copilot', 'anthropic')][string]$Provider)
+    $seq = Read-JsonFile $script:SEQUENCE_FILE
+    $seq['provider']   = if ($Provider -eq 'copilot') { 'copilot' } else { $null }
+    $seq.lastUpdated   = Get-Date -Format 'yyyy-MM-ddTHH:mm:ssZ' -AsUTC
+    Write-JsonFile -Path $script:SEQUENCE_FILE -Content $seq
+}
+
+function Test-CopilotActive {
+    if (-not (Test-Path $script:SEQUENCE_FILE)) { return $false }
+    $seq = Read-JsonFile $script:SEQUENCE_FILE
+    return ($seq.Contains('provider') -and $seq.provider -eq 'copilot')
+}
+
+function Get-CopilotSlot {
+    <#
+    .SYNOPSIS
+        The Copilot slot number: one past the highest account number ("3" next to accounts 1 and 2).
+    #>
+    $seq  = Read-JsonFile $script:SEQUENCE_FILE
+    $keys = @($seq.accounts.Keys | ForEach-Object { [int]$_ })
+    if ($keys.Count -eq 0) { return '1' }
+    return [string](($keys | Measure-Object -Maximum).Maximum + 1)
+}
+
+function Test-CopilotProxyUp {
+    try { $null = Invoke-WebRequest "$($script:COPILOT_URL)/" -TimeoutSec 1 -UseBasicParsing; return $true }
+    catch { return [bool]$_.Exception.Response }
+}
+
+function Start-CopilotProxy {
+    <#
+    .SYNOPSIS
+        Starts copilot-proxy-api hidden in the background (signing in to GitHub first if needed).
+    #>
+    if (Test-CopilotProxyUp) { return }
+    if (-not (Get-Command npx -ErrorAction SilentlyContinue)) {
+        Write-Error 'npx (Node.js) is required to run copilot-proxy-api'; exit 1
+    }
+    if (-not (Test-Path $script:COPILOT_TOKEN_FILE) -or (Get-Item $script:COPILOT_TOKEN_FILE).Length -eq 0) {
+        Write-Host 'Signing in to GitHub for Copilot (one time)...'
+        & npx -y copilot-proxy-api@latest auth
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+    }
+    Write-Host "Starting copilot-proxy-api on port $($script:COPILOT_PORT) (log: $($script:COPILOT_LOG))..."
+    $null = New-Item -ItemType Directory -Force (Split-Path $script:COPILOT_LOG)
+    if ((Get-Platform) -eq 'windows') {
+        $cmd = "set COPILOT_OVERRIDE_OPUS=$($script:COPILOT_OPUS_MODEL)&& npx -y copilot-proxy-api@latest start --port $($script:COPILOT_PORT) > `"$($script:COPILOT_LOG)`" 2>&1"
+        Start-Process cmd.exe -WindowStyle Hidden -ArgumentList '/c', $cmd
+    } else {
+        & sh -c "COPILOT_OVERRIDE_OPUS='$($script:COPILOT_OPUS_MODEL)' nohup npx -y copilot-proxy-api@latest start --port $($script:COPILOT_PORT) > '$($script:COPILOT_LOG)' 2>&1 < /dev/null &"
+    }
+    foreach ($i in 1..60) {
+        if (Test-CopilotProxyUp) { return }
+        Start-Sleep -Milliseconds 500
+    }
+    Write-Error "copilot-proxy-api did not start, see $($script:COPILOT_LOG)"; exit 1
+}
+
+function Invoke-SwitchToCopilot {
+    <#
+    .SYNOPSIS
+        Switches all sessions to GitHub Copilot.
+    .DESCRIPTION
+        The OAuth credentials of the active account stay in place untouched, so
+        switching back is just a provider flip.
+    #>
+    Start-CopilotProxy
+    Set-ProviderEnv copilot
+    Set-ProviderState copilot
+    Write-Host "Switched to Account-$(Get-CopilotSlot) (GitHub Copilot, $($script:COPILOT_OPUS_MODEL) via $($script:COPILOT_URL))"
+    Invoke-List
+    Write-Host ''
+}
+
+# ─────────────────────────────────────────────
 # Claude process detection
 # ─────────────────────────────────────────────
 function Test-ClaudeRunning {
@@ -492,15 +610,19 @@ function Invoke-List {
     }
 
     Write-Host 'Accounts:'
+    $copilotActive = Test-CopilotActive
     foreach ($num in $seq.sequence) {
         $numStr = [string]$num
         $info   = $seq.accounts[$numStr]
         if ($numStr -eq $activeAccountNum) {
-            Write-Host "  ${numStr}: $($info.email) (active)"
+            $mark = if ($copilotActive) { 'signed in' } else { 'active' }
+            Write-Host "  ${numStr}: $($info.email) ($mark)"
         } else {
             Write-Host "  ${numStr}: $($info.email)"
         }
     }
+    $suffix = if ($copilotActive) { ' (active)' } else { '' }
+    Write-Host "  $(Get-CopilotSlot): GitHub Copilot ($($script:COPILOT_OPUS_MODEL))$suffix"
 }
 
 function Invoke-Switch {
@@ -528,8 +650,12 @@ function Invoke-Switch {
     $sequence  = @($seq.sequence | ForEach-Object { [string]$_ })
 
     $currentIndex = [Array]::IndexOf($sequence, $activeNum)
-    $nextIndex    = ($currentIndex + 1) % $sequence.Count
-    $nextAccount  = $sequence[$nextIndex]
+
+    # GitHub Copilot is the last stop of the rotation
+    if (Test-CopilotActive) { Invoke-PerformSwitch $sequence[0]; return }
+    if ($currentIndex + 1 -ge $sequence.Count) { Invoke-SwitchToCopilot; return }
+
+    $nextAccount  = $sequence[$currentIndex + 1]
 
     Invoke-PerformSwitch $nextAccount
 }
@@ -544,6 +670,10 @@ function Invoke-SwitchTo {
         Write-Error 'No accounts are managed yet'; exit 1
     }
 
+    if ($Identifier -eq 'copilot' -or $Identifier -eq (Get-CopilotSlot)) {
+        Invoke-SwitchToCopilot
+        return
+    }
     if ($Identifier -match '^\d+$') {
         $targetAccount = $Identifier
     } else {
@@ -608,6 +738,10 @@ function Invoke-PerformSwitch {
     $seq.lastUpdated         = Get-Date -Format 'yyyy-MM-ddTHH:mm:ssZ' -AsUTC
     Write-JsonFile -Path $script:SEQUENCE_FILE -Content $seq
 
+    # Leave GitHub Copilot mode (no-op when already on the Anthropic provider)
+    Set-ProviderEnv anthropic
+    Set-ProviderState anthropic
+
     # Keep all usage-fetch scripts deployed (active + per-account backups)
     Deploy-UsageScripts
 
@@ -644,9 +778,13 @@ Commands:
   --add-account                    Add current account to managed accounts
   --remove-account <num|email>     Remove account by number or email
   --list                           List all managed accounts
-  --switch                         Rotate to next account in sequence
-  --switch-to <num|email>          Switch to specific account number or email
+  --switch                         Rotate to next account in sequence (GitHub Copilot last)
+  --switch-to <num|email|copilot>  Switch to specific account number or email, or GitHub Copilot
   --help                           Show this help message
+
+GitHub Copilot runs through a local copilot-proxy-api (started on demand,
+port `$env:CC3_PORT or 4141, opus model `$env:CC3_MODEL or claude-opus-5.5). Switching
+updates the env of ~/.claude/settings.json, which running sessions pick up.
 
 Examples:
   ccswitch --add-account
