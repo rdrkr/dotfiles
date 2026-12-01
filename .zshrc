@@ -664,6 +664,41 @@ alias ccl="ccs --list"
 alias cc1="ccs --switch-to 1 && cc"
 alias cc2="ccs --switch-to 2 && cc"
 
+## cc3: Claude Code through GitHub Copilot via copilot-proxy-api (github.com/voidsteed/copilot-proxy-api)
+## starts the proxy in the background on first use (log: ~/.cache/copilot-proxy-api.log);
+## override models with CC3_MODEL / CC3_SMALL_MODEL, port with CC3_PORT
+cc3() {
+  local port=${CC3_PORT:-4141}
+  local url="http://127.0.0.1:${port}"
+  local token=~/.local/share/copilot-proxy-api/github_token
+  if ! curl -s -o /dev/null --max-time 1 "$url/"; then
+    if [[ ! -s $token ]]; then
+      print "cc3: authenticating with GitHub (one time)..."
+      npx -y copilot-proxy-api@latest auth || return 1
+    fi
+    print "cc3: starting copilot-proxy-api on port ${port}..."
+    mkdir -p ~/.cache
+    ( nohup npx -y copilot-proxy-api@latest start --port "$port" &>~/.cache/copilot-proxy-api.log & ) 2>/dev/null
+    local i
+    for i in {1..60}; do
+      curl -s -o /dev/null --max-time 1 "$url/" && break
+      sleep 0.5
+    done
+    curl -s -o /dev/null --max-time 1 "$url/" \
+      || { print -u2 "cc3: proxy did not start, see ~/.cache/copilot-proxy-api.log"; return 1; }
+  fi
+  ANTHROPIC_BASE_URL="$url" \
+  ANTHROPIC_AUTH_TOKEN=dummy \
+  ANTHROPIC_MODEL="${CC3_MODEL:-claude-opus-5}" \
+  ANTHROPIC_SMALL_FAST_MODEL="${CC3_SMALL_MODEL:-claude-sonnet-5}" \
+  ANTHROPIC_DEFAULT_HAIKU_MODEL="${CC3_SMALL_MODEL:-claude-sonnet-5}" \
+  DISABLE_NON_ESSENTIAL_MODEL_CALLS=1 \
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+    claude --dangerously-skip-permissions "$@"
+}
+## stop the background proxy started by cc3
+cc3-stop() { pkill -f 'copilot-proxy-api.*start' && print "cc3: proxy stopped"; }
+
 ## dotfiles-sync: keep this repo and the work one in sync (see scripts/dotfiles-sync.sh)
 alias dotfiles-sync="~/scripts/dotfiles-sync.sh"
 
