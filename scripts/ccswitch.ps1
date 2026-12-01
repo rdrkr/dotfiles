@@ -422,34 +422,74 @@ function Test-CopilotProxyUp {
     }
 }
 
+function Test-CopilotProxyProcess {
+    <#
+    .SYNOPSIS
+        True when a copilot-proxy-api for our port is already running (possibly still starting up).
+    #>
+    $pattern = "copilot-proxy-api.* start --port $($script:COPILOT_PORT)\b"
+    if ((Get-Platform) -eq 'windows') {
+        return [bool](Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%copilot-proxy-api%'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -match $pattern })
+    }
+    & pgrep -f "copilot-proxy-api.* start --port $($script:COPILOT_PORT)" *> $null
+    return ($LASTEXITCODE -eq 0)
+}
+
 function Start-CopilotProxy {
     <#
     .SYNOPSIS
-        Starts copilot-proxy-api hidden in the background (signing in to GitHub first if needed).
+        Ensures exactly one copilot-proxy-api serves the port, starting it hidden in the
+        background (signing in to GitHub first if needed) only when none is running.
+    .DESCRIPTION
+        Start-up is serialized across concurrent runs (several windows running cc3 at
+        once) with a named mutex; it is released by the OS even if a run is killed.
     #>
     if (Test-CopilotProxyUp) { return }
-    if (-not (Get-Command npx -ErrorAction SilentlyContinue)) {
-        Write-Error 'npx (Node.js) is required to run copilot-proxy-api'; exit 1
-    }
-    if (-not (Test-Path $script:COPILOT_TOKEN_FILE) -or (Get-Item $script:COPILOT_TOKEN_FILE).Length -eq 0) {
-        Write-Host 'Signing in to GitHub for Copilot (one time)...'
-        & npx -y copilot-proxy-api@latest auth
-        if ($LASTEXITCODE -ne 0) { exit 1 }
-    }
-    Write-Host "Starting copilot-proxy-api on port $($script:COPILOT_PORT) (log: $($script:COPILOT_LOG))..."
-    $null = New-Item -ItemType Directory -Force (Split-Path $script:COPILOT_LOG)
-    if ((Get-Platform) -eq 'windows') {
-        $cmd = "set COPILOT_OVERRIDE_OPUS=$($script:COPILOT_OPUS_MODEL)&& npx -y copilot-proxy-api@latest start --port $($script:COPILOT_PORT) > `"$($script:COPILOT_LOG)`" 2>&1"
-        # one pre-built string: an array element with spaces would get re-quoted and break cmd's parsing
-        Start-Process cmd.exe -WindowStyle Hidden -ArgumentList "/c $cmd"
-    } else {
-        & sh -c "COPILOT_OVERRIDE_OPUS='$($script:COPILOT_OPUS_MODEL)' nohup npx -y copilot-proxy-api@latest start --port $($script:COPILOT_PORT) > '$($script:COPILOT_LOG)' 2>&1 < /dev/null &"
-    }
-    foreach ($i in 1..60) {
+
+    $mutex = [System.Threading.Mutex]::new($false, "ccswitch-copilot-proxy-$($script:COPILOT_PORT)")
+    $acquired = $false
+    try {
+        try { $acquired = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $acquired = $true }
+        if (-not $acquired) {
+            Write-Host 'Waiting for another cc3 to finish starting copilot-proxy-api...'
+            try { $acquired = $mutex.WaitOne([TimeSpan]::FromMinutes(5)) } catch [System.Threading.AbandonedMutexException] { $acquired = $true }
+            if (-not $acquired) { Write-Error 'Timed out waiting for the copilot-proxy-api start lock'; exit 1 }
+        }
+
+        # re-check under the lock: another run may have started it meanwhile
         if (Test-CopilotProxyUp) { return }
-        Start-Sleep -Milliseconds 500
+
+        if (Test-CopilotProxyProcess) {
+            Write-Host 'Waiting for the running copilot-proxy-api to come up...'
+        } else {
+            if (-not (Get-Command npx -ErrorAction SilentlyContinue)) {
+                Write-Error 'npx (Node.js) is required to run copilot-proxy-api'; exit 1
+            }
+            if (-not (Test-Path $script:COPILOT_TOKEN_FILE) -or (Get-Item $script:COPILOT_TOKEN_FILE).Length -eq 0) {
+                Write-Host 'Signing in to GitHub for Copilot (one time)...'
+                & npx -y copilot-proxy-api@latest auth
+                if ($LASTEXITCODE -ne 0) { exit 1 }
+            }
+            Write-Host "Starting copilot-proxy-api on port $($script:COPILOT_PORT) (log: $($script:COPILOT_LOG))..."
+            $null = New-Item -ItemType Directory -Force (Split-Path $script:COPILOT_LOG)
+            if ((Get-Platform) -eq 'windows') {
+                $cmd = "set COPILOT_OVERRIDE_OPUS=$($script:COPILOT_OPUS_MODEL)&& npx -y copilot-proxy-api@latest start --port $($script:COPILOT_PORT) > `"$($script:COPILOT_LOG)`" 2>&1"
+                # one pre-built string: an array element with spaces would get re-quoted and break cmd's parsing
+                Start-Process cmd.exe -WindowStyle Hidden -ArgumentList "/c $cmd"
+            } else {
+                & sh -c "COPILOT_OVERRIDE_OPUS='$($script:COPILOT_OPUS_MODEL)' nohup npx -y copilot-proxy-api@latest start --port $($script:COPILOT_PORT) > '$($script:COPILOT_LOG)' 2>&1 < /dev/null &"
+            }
+        }
+        foreach ($i in 1..120) {
+            if (Test-CopilotProxyUp) { return }
+            Start-Sleep -Milliseconds 500
+        }
+        Write-Error "copilot-proxy-api did not start, see $($script:COPILOT_LOG)"; exit 1
+    } finally {
+        if ($acquired) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
     }
-    Write-Error "copilot-proxy-api did not start, see $($script:COPILOT_LOG)"; exit 1
 }
 
 function Invoke-SwitchToCopilot {

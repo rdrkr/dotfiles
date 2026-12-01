@@ -16,6 +16,7 @@ readonly COPILOT_URL="http://127.0.0.1:${COPILOT_PORT}"
 readonly COPILOT_OPUS_MODEL="${CC3_MODEL:-claude-opus-5.5}"
 readonly COPILOT_TOKEN_FILE="$HOME/.local/share/copilot-proxy-api/github_token"
 readonly COPILOT_LOG="$HOME/.cache/copilot-proxy-api.log"
+readonly COPILOT_LOCK="$BACKUP_DIR/copilot-proxy.lock"
 readonly ANTHROPIC_DEFAULT_URL="https://api.anthropic.com"
 
 # Container detection
@@ -292,27 +293,84 @@ is_copilot_proxy_up() {
     curl -s -o /dev/null --max-time 1 "$COPILOT_URL/"
 }
 
-# Starts copilot-proxy-api in the background (signing in to GitHub first if needed)
-ensure_copilot_proxy() {
-    is_copilot_proxy_up && return 0
-    if ! command -v npx >/dev/null 2>&1; then
-        echo "Error: npx (Node.js) is required to run copilot-proxy-api"
-        exit 1
-    fi
-    if [[ ! -s "$COPILOT_TOKEN_FILE" ]]; then
-        echo "Signing in to GitHub for Copilot (one time)..."
-        npx -y copilot-proxy-api@latest auth || exit 1
-    fi
-    echo "Starting copilot-proxy-api on port $COPILOT_PORT (log: $COPILOT_LOG)..."
-    mkdir -p "$(dirname "$COPILOT_LOG")"
-    COPILOT_OVERRIDE_OPUS="$COPILOT_OPUS_MODEL" \
-        nohup npx -y copilot-proxy-api@latest start --port "$COPILOT_PORT" >"$COPILOT_LOG" 2>&1 </dev/null &
-    disown 2>/dev/null || true
+# True when a copilot-proxy-api for our port is already running (possibly still starting up)
+is_copilot_proxy_process_running() {
+    pgrep -f "copilot-proxy-api.* start --port $COPILOT_PORT" >/dev/null 2>&1
+}
+
+wait_for_copilot_proxy() {
     local i
-    for i in {1..60}; do
+    for i in {1..120}; do
         is_copilot_proxy_up && return 0
         sleep 0.5
     done
+    return 1
+}
+
+##
+# Serializes proxy start-up across concurrent ccswitch runs (e.g. several
+# windows running cc3 at once) with an atomic mkdir lock. The owner's PID is
+# kept inside, so a lock left behind by a killed run is taken over.
+##
+acquire_copilot_lock() {
+    mkdir -p "$BACKUP_DIR"
+    local i owner
+    for i in {1..600}; do
+        if mkdir "$COPILOT_LOCK" 2>/dev/null; then
+            echo $$ > "$COPILOT_LOCK/pid"
+            trap release_copilot_lock EXIT
+            return 0
+        fi
+        owner=$(cat "$COPILOT_LOCK/pid" 2>/dev/null || true)
+        # stale: the owner died (an empty pid file is only trusted for a moment)
+        if { [[ -n "$owner" ]] && ! kill -0 "$owner" 2>/dev/null; } || { [[ -z "$owner" ]] && (( i > 20 )); }; then
+            rm -rf "$COPILOT_LOCK"
+            continue
+        fi
+        (( i == 1 )) && echo "Waiting for another cc3 to finish starting copilot-proxy-api..."
+        sleep 0.5
+    done
+    echo "Error: timed out waiting for the copilot-proxy-api start lock ($COPILOT_LOCK)"
+    exit 1
+}
+release_copilot_lock() {
+    rm -rf "$COPILOT_LOCK"
+    trap - EXIT
+}
+
+##
+# Ensures exactly one copilot-proxy-api serves $COPILOT_PORT, starting it in the
+# background (signing in to GitHub first if needed) only when none is running.
+##
+ensure_copilot_proxy() {
+    is_copilot_proxy_up && return 0
+    acquire_copilot_lock
+    # re-check under the lock: another run may have started it meanwhile
+    if is_copilot_proxy_up; then
+        release_copilot_lock
+        return 0
+    fi
+    if is_copilot_proxy_process_running; then
+        echo "Waiting for the running copilot-proxy-api to come up..."
+    else
+        if ! command -v npx >/dev/null 2>&1; then
+            echo "Error: npx (Node.js) is required to run copilot-proxy-api"
+            exit 1
+        fi
+        if [[ ! -s "$COPILOT_TOKEN_FILE" ]]; then
+            echo "Signing in to GitHub for Copilot (one time)..."
+            npx -y copilot-proxy-api@latest auth || exit 1
+        fi
+        echo "Starting copilot-proxy-api on port $COPILOT_PORT (log: $COPILOT_LOG)..."
+        mkdir -p "$(dirname "$COPILOT_LOG")"
+        COPILOT_OVERRIDE_OPUS="$COPILOT_OPUS_MODEL" \
+            nohup npx -y copilot-proxy-api@latest start --port "$COPILOT_PORT" >"$COPILOT_LOG" 2>&1 </dev/null &
+        disown 2>/dev/null || true
+    fi
+    if wait_for_copilot_proxy; then
+        release_copilot_lock
+        return 0
+    fi
     echo "Error: copilot-proxy-api did not start, see $COPILOT_LOG"
     exit 1
 }
