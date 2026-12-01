@@ -335,7 +335,9 @@ function fetch_copilot_usage() {
   } catch (e) { }
   let result = '';
   try {
-    const base = (process.env.ANTHROPIC_BASE_URL || `http://127.0.0.1:${process.env.CC3_PORT || 4141}`).replace(/\/+$/, '');
+    const base = copilot_active && process.env.ANTHROPIC_BASE_URL
+      ? process.env.ANTHROPIC_BASE_URL.replace(/\/+$/, '')
+      : `http://127.0.0.1:${process.env.CC3_PORT || 4141}`;
     const nullDev = process.platform === 'win32' ? '2>NUL' : '2>/dev/null';
     const usage = JSON.parse(execSync(`curl -s --max-time 2 "${base}/usage" ${nullDev}`).toString());
     const premium = usage.quota_snapshots && usage.quota_snapshots.premium_interactions;
@@ -421,19 +423,25 @@ if (show_usage === 1 || show_weekly_usage === 1) {
 
     let colors = [BLUE, GREEN, YELLOW, PURPLE];
     let color_idx = 0;
-    let num_accounts = ordered_accounts.length + (copilot_active ? 1 : 0);
+    // Copilot is listed once it is set up (signed in to GitHub through copilot-proxy-api):
+    // first while active, otherwise last, like an inactive account
+    const copilot_listed = copilot_active ||
+      existsSync(join(process.env.HOME, '.local/share/copilot-proxy-api/github_token'));
+    let num_accounts = ordered_accounts.length + (copilot_listed ? 1 : 0);
     let count = 0;
+    if (copilot_listed) max_len = Math.max(max_len, copilot_prefix.length);
 
-    if (copilot_active) {
-      max_len = Math.max(max_len, copilot_prefix.length);
+    const push_copilot_line = () => {
       count++;
       const parts = fetch_copilot_usage().split('|');
       const util = parts[0] === '' ? 'ERROR' : parts[0];
       const pad_len = max_len - copilot_prefix.length;
       usage_lines.push(format_usage_str(util, parts[1] || '', 0,
         copilot_prefix + ' '.repeat(Math.max(0, pad_len)), PURPLE,
-        num_accounts === 1 ? '└─' : '├─', 'p') + RESET);
-    }
+        count === num_accounts ? '└─' : '├─', 'p'));
+    };
+
+    if (copilot_active) push_copilot_line();
 
     for (let acc of ordered_accounts) {
       count++;
@@ -470,6 +478,8 @@ if (show_usage === 1 || show_weekly_usage === 1) {
       }
       process_result(swift_result, acc_prefix, acc_color, connector);
     }
+
+    if (copilot_listed && !copilot_active) push_copilot_line();
   } else {
     try {
       const nullDev = process.platform === 'win32' ? '2>NUL' : '2>/dev/null';
