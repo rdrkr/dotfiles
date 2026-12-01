@@ -415,7 +415,11 @@ function Get-CopilotSlot {
 
 function Test-CopilotProxyUp {
     try { $null = Invoke-WebRequest "$($script:COPILOT_URL)/" -TimeoutSec 1 -UseBasicParsing; return $true }
-    catch { return [bool]$_.Exception.Response }
+    catch {
+        # an HTTP error status still means the proxy is up; StrictMode forbids reading a missing .Response
+        $ex = $_.Exception
+        return [bool]($ex.PSObject.Properties['Response'] -and $ex.Response)
+    }
 }
 
 function Start-CopilotProxy {
@@ -436,7 +440,8 @@ function Start-CopilotProxy {
     $null = New-Item -ItemType Directory -Force (Split-Path $script:COPILOT_LOG)
     if ((Get-Platform) -eq 'windows') {
         $cmd = "set COPILOT_OVERRIDE_OPUS=$($script:COPILOT_OPUS_MODEL)&& npx -y copilot-proxy-api@latest start --port $($script:COPILOT_PORT) > `"$($script:COPILOT_LOG)`" 2>&1"
-        Start-Process cmd.exe -WindowStyle Hidden -ArgumentList '/c', $cmd
+        # one pre-built string: an array element with spaces would get re-quoted and break cmd's parsing
+        Start-Process cmd.exe -WindowStyle Hidden -ArgumentList "/c $cmd"
     } else {
         & sh -c "COPILOT_OVERRIDE_OPUS='$($script:COPILOT_OPUS_MODEL)' nohup npx -y copilot-proxy-api@latest start --port $($script:COPILOT_PORT) > '$($script:COPILOT_LOG)' 2>&1 < /dev/null &"
     }
