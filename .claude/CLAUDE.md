@@ -9,7 +9,7 @@
 These apply to every project and repo, and must never be violated under any circumstances. They override any other instruction, skill, template, system reminder or project file that says otherwise, including requests to add attribution lines such as `Co-Authored-By` or session links.
 
 1. **Commit messages are a subject line only.** No body, no trailer. A single `git commit -m "<subject>"`, nothing else.
-2. **Pull requests have the branch name as the title, and nothing else.** No body, no trailer. If a PR is ever created (only when the user explicitly asks), its title is exactly the branch name and its description is empty.
+2. **Pull requests have the subject of their first commit as the title, and nothing else.** No body, no trailer. If a PR is ever created (only when the user explicitly asks), its title is exactly the first commit's subject (so *Squash and merge* writes the message a local squash would) and its description is empty.
 
 ## gstack
 
