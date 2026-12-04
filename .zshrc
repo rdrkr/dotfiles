@@ -640,10 +640,6 @@ ua() {
   fi
 
   if [[ "$_OS" == (linux|macos) && ${@[(I)(-h|--help)]} -eq 0 ]]; then
-    if [[ "$_OS" == macos && -n "$SSH_CONNECTION" && ! -f /usr/local/lib/pam/pam_tid_local.so ]]; then
-      print -u2 "ua: pam_tid_local is not installed, so sudo may wait on a Touch ID dialog on the Mac;"
-      print -u2 "    install it once from outside tmux: ~/dotfiles/scripts/pam/install-pam-tid-local.sh"
-    fi
     sudo -v || return 1
     ( while true; do sudo -n true; sleep 60; kill -0 "$$" 2>/dev/null || exit; done ) &>/dev/null &
     sudo_keepalive=$!

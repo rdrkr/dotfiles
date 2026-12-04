@@ -13,7 +13,6 @@ ios-deploy
 mas
 mole
 neofetch
-pam-reattach
 periphery
 tmux
 xcbeautify
