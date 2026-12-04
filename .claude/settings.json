@@ -53,7 +53,10 @@
     "telegram@claude-plugins-official": true,
     "typescript-lsp@claude-plugins-official": true
   },
-  "env": {},
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://api.anthropic.com",
+    "ANTHROPIC_AUTH_TOKEN": ""
+  },
   "extraKnownMarketplaces": {
     "chrome-devtools-plugins": {
       "source": {
