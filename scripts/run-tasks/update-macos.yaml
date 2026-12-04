@@ -48,6 +48,19 @@ groups:
           ]
         verbose: true
 
+  # after stage 0 (Homebrew may upgrade node) and stage 1 (npm may upgrade homebridge and its
+  # plugins), so the running instance picks up both
+  - title: Restarting Homebridge
+    stage: 2
+    tasks:
+      - title: Restarting Homebridge
+        command: bash
+        args:
+          [
+            -c,
+            'job="gui/$(id -u)/com.homebridge.hub"; if ! launchctl print "$job" &>/dev/null; then echo "Homebridge is not running here"; exit 0; fi; launchctl kickstart -k "$job"',
+          ]
+
   - title: Updating pipx packages
     stage: 1
     tasks:

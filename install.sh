@@ -861,9 +861,9 @@ setup_switchbot() {
 
 # --- Homebridge (macOS) ---
 # The homebridge packages themselves come from npm-global-packages-macos.txt earlier in
-# restore; what that cannot do is register the service. hb-service writes a root
-# LaunchDaemon, so this is the one part of restore that needs sudo, and it only
-# asks when the daemon is actually absent.
+# restore; what that cannot do is register the service. It runs as Homebridge.app from a
+# LaunchAgent in the GUI login session, the only context macOS grants camera access to, so
+# a root LaunchDaemon left by an older `hb-service install` is removed (needs sudo).
 setup_homebridge() {
   print_header "Setting up Homebridge..."
 
@@ -874,17 +874,13 @@ setup_homebridge() {
 
   local daemon="/Library/LaunchDaemons/com.homebridge.server.plist"
   if [ -f "$daemon" ]; then
-    print_success "Homebridge service already installed."
-    # Present but not loaded happens after a restore that copied the plist in.
-    if ! launchctl print "system/com.homebridge.server" &>/dev/null; then
-      print_warning "Service is not loaded; loading it (needs sudo)."
-      run_command "sudo launchctl bootstrap system '$daemon'"
-    fi
-  else
-    print_warning "Installing the Homebridge service - this needs sudo."
-    run_command "sudo hb-service install --user '$USER'"
-    print_success "Homebridge service installed."
+    print_warning "Removing the Homebridge LaunchDaemon - this needs sudo."
+    run_command "sudo launchctl bootout system/com.homebridge.server || true"
+    run_command "sudo rm -f '$daemon'"
   fi
+
+  run_command "bash scripts/homebridge/install-app.sh"
+  print_success "Homebridge.app installed."
 
   # config.json carries the HomeKit pairing and every plugin's tokens, so it is
   # not in any repo; without it Homebridge starts onto an empty setup wizard.
