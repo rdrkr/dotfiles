@@ -32,7 +32,7 @@ corner-radius = 14.0
 # Supported values: "per-group", "all-groups", "match-spaces"
 appearance-mode = 'match-spaces'
 show-foreground-overlay = true
-show-groups = true
+show-groups = false
 
 [groups.global-effect-config]
 background-blur-radius = 0.0
