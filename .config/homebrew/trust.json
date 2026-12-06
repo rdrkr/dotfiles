@@ -22,8 +22,7 @@
   ],
   "trustedformulae": [
     "hitblast/tap/cutler",
-    "smartthingscommunity/smartthings/smartthings",
-    "vrypan/tap/statusbar"
+    "smartthingscommunity/smartthings/smartthings"
   ],
   "trustedcasks": [
     "alexstrnik/browserino/browserino",

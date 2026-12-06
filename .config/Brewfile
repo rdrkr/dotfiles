@@ -16,7 +16,6 @@ tap "smartthingscommunity/smartthings"
 tap "steipete/tap"
 tap "touch-tap/tap"
 tap "vjeantet/tap"
-tap "vrypan/tap"
 tap "xtool-org/tap"
 # WHATWG-compliant and fast URL parser written in modern C++
 brew "ada-url"
