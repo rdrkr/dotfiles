@@ -266,10 +266,6 @@ cask "nikitabobko/tap/aerospace"
 cask "rdrkr/tap/aerospacebar"
 # Enable Windows-like alt-tab
 cask "alt-tab"
-# Tools for building Android applications
-cask "android-studio"
-# Agent orchestration platform
-cask "antigravity"
 # Universal chat app powered by Matrix
 cask "beeper"
 # Display management tool
