@@ -2,7 +2,7 @@
 <#
 .SYNOPSIS
     A status bar at the bottom of a Rex pane for PowerShell on Windows, the
-    counterpart of statusbar (.config/statusbar/default.stbt) on macOS.
+    counterpart of the tmux one (.config/tmux/rex.conf) on macOS.
 .DESCRIPTION
     statusbar (github.com/vrypan/statusbar) proxies the shell through a Unix
     pseudo-terminal and has no Windows build, so on Windows the shell draws the
@@ -49,7 +49,7 @@ $global:RexStatusBar = @{
 
 <#
 .SYNOPSIS
-    The bar's colours (Gruvbox Dark, as in .config/statusbar/default.stbt), as
+    The bar's colours (Gruvbox Dark, as in .config/tmux/rex.conf), as
     'r;g;b' strings for 24-bit SGR sequences.
 #>
 $global:RexStatusBarColors = @{

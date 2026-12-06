@@ -751,7 +751,7 @@ if (Get-Module PSReadLine) {
     Set-PSReadLineKeyHandler -Key 'Ctrl+s' -Function ForwardSearchHistory
 }
 
-# status bar in Rex panes, the Windows counterpart of statusbar on macOS
+# status bar in Rex panes, the Windows counterpart of .config/tmux/rex.conf
 # (scripts/rex-statusbar.ps1). Last, so it wraps the final prompt (starship's)
 # and PSReadLine's input loop. Only in an interactive shell: not for
 # `pwsh -Command`/`-File` runs, nor when REX_NO_STATUSBAR is set.
