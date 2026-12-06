@@ -334,8 +334,6 @@ cask "karabiner-elements"
 cask "keycastr"
 # Find and download song lyrics
 cask "lyricsfinder"
-# Mouse utility to add gesture functions and smooth scrolling to 3rd party mice
-cask "mac-mouse-fix"
 # Provides updates to various Microsoft products
 cask "microsoft-auto-update"
 # Multi-platform web browser
