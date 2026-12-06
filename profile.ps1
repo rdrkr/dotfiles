@@ -315,6 +315,69 @@ function Restore-PsmuxAfterBoot {
     & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File $restore *> $null
 }
 
+function Test-RexBarLaunch {
+    <#
+    .SYNOPSIS
+        Returns whether this pwsh is the interactive shell of a new Rex pane that
+        should get the psmux status bar.
+    .DESCRIPTION
+        False inside psmux, for `pwsh -Command`/`-File` runs (such as Rex
+        resuming a program), and when REX_NO_STATUSBAR is set.
+    .OUTPUTS
+        System.Boolean.
+    #>
+    if ($env:TERM_PROGRAM -ne 'rex' -or $env:TMUX -or $env:REX_NO_STATUSBAR) { return $false }
+    if ($Host.Name -ne 'ConsoleHost' -or [Console]::IsInputRedirected) { return $false }
+    $command = [Environment]::GetCommandLineArgs() | Select-Object -Skip 1 |
+        Where-Object { $_ -match '^-(c|command|f|file|noni|noninteractive|encodedcommand|e|ec)$' }
+    -not $command
+}
+
+function Test-RexBarPane {
+    <#
+    .SYNOPSIS
+        Returns whether this shell runs in the psmux that only draws a Rex pane's
+        status bar, rather than in a regular psmux session.
+    .DESCRIPTION
+        psmux puts the -L name in TMUX: "/tmp/psmux-<pid>/<name>,<port>,0".
+    .OUTPUTS
+        System.Boolean.
+    #>
+    $env:TMUX -match '^[^,]*/rex-[^/,]+,'
+}
+
+## `psmux -f` hands its config on through this variable, which the pane's shell
+## inherits; left set, any psmux started from here would load the bar's config.
+if (Test-RexBarPane) { Remove-Item Env:PSMUX_CONFIG_FILE -ErrorAction SilentlyContinue }
+
+## auto-start psmux in new Rex panes, only as a status bar: Rex manages windows,
+## panes and sessions itself (see .config/psmux/rex.conf). The counterpart of the
+## Rex block in .zshrc.
+##
+## Every pane gets its own psmux name (-L), after its Rex block, so these never
+## mix with the sessions other terminals attach to or with what autosave saves.
+## Leaving psmux ends the pane. If psmux fails or is gone within two seconds, it
+## did not start properly, and this carries on as a plain shell instead.
+$rexBarConfig = Join-Path $env:USERPROFILE 'dotfiles\.config\psmux\rex.conf'
+if ((Test-RexBarLaunch) -and
+    (Get-Command psmux -ErrorAction SilentlyContinue) -and
+    (Test-Path -LiteralPath $rexBarConfig)) {
+
+    try {
+        $rexBarId = if ($env:REX_BLOCK) { $env:REX_BLOCK -replace '^block:' } else { $PID }
+        $rexBarStart = Get-Date
+        & psmux -L "rex-$rexBarId" -f $rexBarConfig new-session -s rex
+        if ($LASTEXITCODE -eq 0 -and ((Get-Date) - $rexBarStart).TotalSeconds -gt 2) {
+            [Environment]::Exit(0)
+        }
+        Write-Warning "rex status bar skipped: psmux ended early (exit code $LASTEXITCODE)"
+    }
+    catch {
+        Write-Warning "rex status bar skipped: $($_.Exception.Message)"
+    }
+}
+Remove-Variable rexBarConfig, rexBarId, rexBarStart -ErrorAction SilentlyContinue
+
 ## over ssh or mosh, ask which psmux session to attach to (or start a new one),
 ## as .zshrc does for tmux on macOS. Leaving psmux ends the connection, like
 ## `exec tmux` there; cancelling the picker leaves a plain shell. `exit` in a
@@ -656,11 +719,17 @@ if (Get-Command carapace -ErrorAction SilentlyContinue) {
 ## directory change - the equivalent of the chpwd hook in .zshrc. The previous
 ## handler is captured and called first so this chains onto zoxide's hook rather
 ## than replacing it.
+##
+## A Rex pane's status bar psmux only needs the refresh. Autosave must not start
+## there: psmux commands in such a pane reach only its own psmux, so the one
+## machine-wide save loop would watch that pane instead of the regular sessions.
 if ($env:TMUX -and $env:PSMUX_SESSION) {
     try { Start-PsmuxStatsDaemon } catch { }
-    try { Start-PsmuxAutosave } catch { }
+    if (-not (Test-RexBarPane)) {
+        try { Start-PsmuxAutosave } catch { }
+        $global:_PsmuxPwdFile = Get-PsmuxPwdFile $env:PSMUX_SESSION
+    }
 
-    $global:_PsmuxPwdFile          = Get-PsmuxPwdFile $env:PSMUX_SESSION
     $global:_PsmuxPrevLocationHook = $ExecutionContext.SessionState.InvokeCommand.LocationChangedAction
 
     $ExecutionContext.SessionState.InvokeCommand.LocationChangedAction = {
@@ -670,7 +739,9 @@ if ($env:TMUX -and $env:PSMUX_SESSION) {
             try { & $global:_PsmuxPrevLocationHook $Source $EventArgs } catch { }
         }
         try {
-            Set-Content -LiteralPath $global:_PsmuxPwdFile -Value $EventArgs.NewPath.Path -Encoding utf8
+            if ($global:_PsmuxPwdFile) {
+                Set-Content -LiteralPath $global:_PsmuxPwdFile -Value $EventArgs.NewPath.Path -Encoding utf8
+            }
             & psmux refresh-client -S 2>$null | Out-Null
         } catch { }
     }
@@ -750,25 +821,6 @@ if (Get-Module PSReadLine) {
     Set-PSReadLineKeyHandler -Key 'Ctrl+r' -Function ReverseSearchHistory
     Set-PSReadLineKeyHandler -Key 'Ctrl+s' -Function ForwardSearchHistory
 }
-
-# status bar in Rex panes, the Windows counterpart of .config/tmux/rex.conf
-# (scripts/rex-statusbar.ps1). Last, so it wraps the final prompt (starship's)
-# and PSReadLine's input loop. Only in an interactive shell: not for
-# `pwsh -Command`/`-File` runs, nor when REX_NO_STATUSBAR is set.
-$rexStatusBarScript = Join-Path $env:USERPROFILE 'dotfiles\scripts\rex-statusbar.ps1'
-$pwshArgs = [Environment]::GetCommandLineArgs() | Select-Object -Skip 1
-$nonInteractive = $pwshArgs | Where-Object { $_ -match '^-(c|command|f|file|noni|noninteractive|encodedcommand|e|ec)$' }
-if ($env:TERM_PROGRAM -eq 'rex' -and -not $env:REX_NO_STATUSBAR -and -not $nonInteractive -and
-    $Host.Name -eq 'ConsoleHost' -and (Test-Path -LiteralPath $rexStatusBarScript)) {
-    try {
-        . $rexStatusBarScript
-        Start-RexStatusBar
-    } catch {
-        Write-Warning "rex status bar skipped: $($_.Exception.Message)"
-    }
-}
-## (not $rexStatusBar: names ignore case, and $RexStatusBar is the bar's state)
-Remove-Variable rexStatusBarScript, pwshArgs, nonInteractive -ErrorAction SilentlyContinue
 
 # machine-specific settings kept outside the repo (see .syncignore)
 $localProfile = Join-Path $env:USERPROFILE 'profile.local.ps1'

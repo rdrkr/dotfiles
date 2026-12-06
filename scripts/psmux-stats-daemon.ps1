@@ -52,7 +52,8 @@
     to restart polling by hand after killing the daemon.
 .NOTES
     ~/.psmux.conf unsets the psmux-cpu hooks this replaces; profile.ps1 starts it.
-    Keep the option names below in sync with the status-right in ~/.psmux.conf.
+    Keep the option names below in sync with the status-right in ~/.psmux.conf
+    and .config/psmux/rex.conf.
 #>
 
 param(
@@ -190,7 +191,7 @@ function Publish-Stats {
     .SYNOPSIS
         Writes one sample into the launching server's options.
     .DESCRIPTION
-        All six options go out in a single chained psmux command - psmux accepts
+        All seven options go out in a single chained psmux command - psmux accepts
         ';' as an argument separator between commands - so a poll costs one
         process instead of one per option.
     .PARAMETER PsmuxBin
@@ -212,6 +213,7 @@ function Publish-Stats {
         set -g '@cpu_percentage' "$($Stats.Cpu)%" ';' `
         set -g '@cpu_display'    $cpuDisplay ';' `
         set -g '@ram_percentage' "$($Stats.Ram)%" ';' `
+        set -g '@ram_free'       "$(100 - $Stats.Ram)%" ';' `
         set -g '@ram_display'    $ramDisplay ';' `
         set -g '@ram_used'       "$($Stats.RamUsed)G" ';' `
         set -g '@ram_total'      "$($Stats.RamTotal)G" 2>&1 | Out-Null
