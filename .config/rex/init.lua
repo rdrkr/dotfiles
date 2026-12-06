@@ -20,21 +20,25 @@
 --- The terminal block type, for rex.block.call.
 local terminal = "com.superlogical.terminal"
 
---- The script that flips the prefix indicator in a pane's statusbar.
-local prefix_indicator = os.getenv("HOME") .. "/scripts/rex-statusbar-prefix.sh"
+--- Runs a tmux command in the private tmux server that draws a pane's status
+--- bar (~/.config/tmux/rex.conf). Waiting for it doesn't hold up keys: while an
+--- action waits for a command, Rex keeps handling keys and other actions.
+--- @param block_id string|nil the pane
+--- @param ... string the tmux command and its arguments
+--- @return string|nil output what tmux printed; nil when the pane has no such server
+local function bar_tmux(block_id, ...)
+  if not block_id then return nil end
+  local result = rex.exec({ "/bin/sh", "-c",
+    'PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"; s="rex-${1#block:}"; shift; exec tmux -L "$s" "$@"',
+    "sh", block_id, ... }, { timeout = 2 })
+  return result and result.ok and result.stdout or nil
+end
 
 --- Shows (`on`) or clears (`off`) the prefix indicator in a pane's status bar.
---- Waiting for the script doesn't hold up keys: while an action waits for a
---- command, Rex keeps handling keys and other actions.
 --- @param block_id string|nil the pane; nothing happens when it's unknown
 --- @param state string "on" or "off"
 local function indicate_prefix(block_id, state)
-  if not block_id then return end
-  local proc = rex.block.call(terminal, "process", { block_id = block_id })
-  local pid = proc and proc.child and proc.child.pid
-  if pid then
-    rex.exec({ prefix_indicator, tostring(pid), state }, { timeout = 2 })
-  end
+  bar_tmux(block_id, "set", "-g", "@prefix_pending", state == "on" and "1" or "0")
 end
 
 rex.mode("tmux", { exclusive = true })
@@ -240,9 +244,11 @@ rex.action{
   category = "Pane",
   --- @param ctx table the action context; ctx.block_id is the focused pane
   run = function(ctx)
-    local text = rex.block.call("com.superlogical.terminal", "format", {
-      block_id = ctx.block_id, format = "text", trim = true,
-    }).content
+    -- With the status bar, the scrollback is tmux's; Rex only has the screen.
+    local text = bar_tmux(ctx.block_id, "capture-pane", "-p", "-J", "-S", "-")
+      or rex.block.call(terminal, "format", {
+        block_id = ctx.block_id, format = "text", trim = true,
+      }).content
     rex.exec({ "/bin/sh", "-c",
       'f=$(mktemp -t rex-scrollback) && mv "$f" "$f.txt" && cat > "$f.txt" && open "$f.txt"',
     }, { stdin = text })
@@ -311,7 +317,24 @@ tmux("s", "session.switch")                      -- choose-session
 tmux("shift+4", "session.rename")                -- $ rename-session
 tmux("shift+9", "session.previous")              -- ( switch-client -p
 tmux("shift+0", "session.next")                  -- ) switch-client -n
-tmux("[", "pane.copy_mode.enter")                -- copy-mode (vi keys, v selects, y yanks)
+
+--- prefix [ enters copy mode (vi keys, v selects, y yanks): tmux's in a pane
+--- with the status bar, as the scrollback is there, else Rex's.
+rex.action{
+  name = "copy_mode",
+  title = "Copy Mode",
+  description = "Browse and copy the pane's scrollback with vi keys.",
+  category = "tmux",
+  --- @param ctx table the action context; ctx.block_id is the focused pane
+  run = function(ctx)
+    indicate_prefix(ctx.block_id, "off")
+    if not bar_tmux(ctx.block_id, "copy-mode") then
+      rex.client.queue("pane.copy_mode.enter")
+    end
+  end,
+}
+rex.bind("tmux/[", "copy_mode")
+
 tmux("]", "pane.paste")                          -- paste-buffer
 tmux("shift+/", "client.palette.toggle")         -- ? list-keys
 tmux("shift+;", "client.palette.toggle")         -- : command-prompt

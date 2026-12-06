@@ -313,19 +313,23 @@ function _tmux_attach_local() {
   unset TMUX_PWD_FILE
 }
 
-## auto-start statusbar in new Rex panes, Rex's stand-in for the tmux status
-## line (theme: .config/statusbar; `sb` and the directory hook further down).
+## auto-start tmux in new Rex panes, only as a status bar: Rex manages windows,
+## panes and sessions itself (see .config/tmux/rex.conf).
 ##
-## Like the tmux auto-start, this runs before plugins, completions and the
-## prompt load, so the shell that only waits for statusbar stays cheap. Skipped
-## inside a statusbar session, for `zsh -c` commands (such as Rex resuming a
-## program), and when REX_NO_STATUSBAR is set. Trade-off: Rex no longer records
+## Every pane gets its own tmux server, named after its Rex block, so these never
+## mix with the sessions other terminals attach to, and each inherits its pane's
+## environment. `=tmux` starts it by full path because tmux-continuum counts
+## processes whose command starts with "tmux" and stops saving if it finds others.
+##
+## Like the auto-start below, this runs before plugins, completions and the
+## prompt load. Skipped inside tmux, for `zsh -c` commands (such as Rex resuming
+## a program), and when REX_NO_STATUSBAR is set. Trade-off: Rex doesn't record
 ## programs' resume commands (OSC 7577) in these panes, so Claude sessions
 ## started there don't come back after a Rex restart.
-if [[ "$TERM_PROGRAM" == "rex" && -o interactive && -z "$ZSH_EXECUTION_STRING" &&
-      -z "$STATUSBAR_SESSION_ID" && -z "$REX_NO_STATUSBAR" ]] &&
-   command -v statusbar &>/dev/null; then
-  exec statusbar
+if [[ "$TERM_PROGRAM" == "rex" && "$_OS" == "macos" && -n "$REX_BLOCK" && -o interactive &&
+      -z "$ZSH_EXECUTION_STRING" && -z "$TMUX" && -z "$REX_NO_STATUSBAR" ]] &&
+   command -v tmux &>/dev/null; then
+  exec =tmux -L "rex-${REX_BLOCK#block:}" -f "${HOME}/.config/tmux/rex.conf" new-session -s rex
 fi
 
 ## auto-start tmux when opening a new terminal (Ghostty, SSH, or Windows
@@ -487,37 +491,11 @@ autoload -Uz add-zsh-hook
 add-zsh-hook preexec _notify_preexec
 add-zsh-hook precmd _notify_precmd
 
-# statusbar: a tmux-like status line at the bottom of a pane, for terminals
-# with no status line of their own, such as Rex (theme: .config/statusbar).
-## Auto-started in Rex panes (see the auto-start block above); `sb` starts it
-## anywhere else.
-if command -v statusbar &>/dev/null; then
-  ## sb: start a shell with the status bar in the current pane.
-  ## Inside a session, `statusbar init` below defines it as an alias instead.
-  [[ -z "$STATUSBAR_SESSION_ID" ]] && function sb() { statusbar "$@"; }
-
-  ## Inside a session: the `+` background-job helper and the `sb` alias. The
-  ## terminal title is left to chpwd, which already reports the CWD (OSC 7).
-  if [[ -n "$STATUSBAR_SESSION_ID" ]]; then
-    eval "$(statusbar init zsh --starship=false --report-cwd=false)"
-
-    ## _statusbar_cwd: shows the directory in the bar ("~" in $HOME, else its
-    ## basename, as tmux did); the bar's own commands can't follow `cd`.
-    function _statusbar_cwd() {
-      local dir="${PWD:t}"
-      [[ "$PWD" == "$HOME" ]] && dir="~"
-      statusbar update status -- "$dir"
-    }
-    add-zsh-hook chpwd _statusbar_cwd
-    _statusbar_cwd
-  fi
-fi
-
 # Rex: when a session's last shell exits (ctrl-d or `exit`), the session
 # ends; close its app window too, as a Ghostty window closed with its tmux
 # session, instead of letting Rex move the window to another session.
-## Only the pane's own shell counts (its parent is statusbar, or login when
-## statusbar is off), not a nested `zsh`. The session must hold just this
+## Only the pane's own shell counts (its parent is the status bar's tmux, or
+## login when the bar is off), not a nested `zsh`. The session must hold just this
 ## pane, still placed in its window: when Rex closes the pane itself, the
 ## pane is gone from the layout by the time the shell exits, so nothing is
 ## closed twice. The shell is still running here, so the window closes
@@ -525,11 +503,12 @@ fi
 ## Rex keeps the session once its last pane ends, empty, so a background job
 ## removes it as soon as the pane is gone.
 function _rex_close_window_on_last_exit() {
-  [[ "$TERM_PROGRAM" == "rex" && -n "$REX_BLOCK" && -z "$ZSH_EXECUTION_STRING" ]] || return 0
+  [[ -n "$REX_BLOCK" && -z "$ZSH_EXECUTION_STRING" ]] || return 0
+  [[ "$TERM_PROGRAM" == "rex" || "${${TMUX%%,*}:t}" == "rex-${REX_BLOCK#block:}" ]] || return 0
   command -v rex &>/dev/null || return 0
 
   local parent="${$(ps -o comm= -p $PPID 2>/dev/null):t}"
-  [[ "$parent" == "statusbar" || "$parent" == "login" ]] || return 0
+  [[ "$parent" == "tmux" || "$parent" == "login" ]] || return 0
 
   local view session_id
   view="$(rex api call session.view -s "$REX_BLOCK" 2>/dev/null)" || return 0
