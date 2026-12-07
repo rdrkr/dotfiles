@@ -265,8 +265,6 @@ cask "nikitabobko/tap/aerospace"
 cask "rdrkr/tap/aerospacebar"
 # Enable Windows-like alt-tab
 cask "alt-tab"
-# iOS App Store alternative
-cask "altserver"
 # Universal chat app powered by Matrix
 cask "beeper"
 # Display management tool
