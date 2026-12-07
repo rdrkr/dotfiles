@@ -314,6 +314,8 @@ cask "handbrake-app"
 cask "homebrew-app"
 # Free and open-source media player
 cask "iina"
+# iOS Sideloading Companion
+cask "iloader"
 # Tool to optimise images to a smaller size
 cask "imageoptim"
 # Vector graphics editor
