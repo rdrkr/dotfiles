@@ -13,9 +13,15 @@
 .PARAMETER DryRun
     Run in dry-run mode without making any changes.
 
+.PARAMETER Skip
+    Package managers restore leaves alone, comma-separated (winget, scoop,
+    npm, pipx, bun, pacman). Also forwarded to install.sh inside WSL, so
+    Linux-side names (apt, brew, nix) are accepted too.
+
 .EXAMPLE
     .\install.ps1 restore
     .\install.ps1 backup -DryRun
+    .\install.ps1 restore -Skip npm,bun
     .\install.ps1 schedule
 #>
 
@@ -25,6 +31,9 @@ param(
 
     [Alias("d")]
     [switch]$DryRun,
+
+    [Alias("s")]
+    [string[]]$Skip = @(),
 
     [Alias("h")]
     [switch]$Help
@@ -58,6 +67,9 @@ public static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
 }
 
 $ValidCommands = @("restore", "backup", "schedule", "help")
+
+# -File invocations hand "-Skip a,b" over as a single string, so split here too.
+$SkipManagers = @($Skip | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ })
 if ($Command -and $Command -notin $ValidCommands) {
     Write-Host "${C_PEACH}X Invalid command: $Command. Valid commands are: $($ValidCommands -join ', ')${NC}"
     exit 1
@@ -177,16 +189,18 @@ function Invoke-Bootstrap {
 
     Write-Host "Handing off to local install.ps1..."
     $effectiveCommand = if ($Command) { $Command } else { "restore" }
+    $forwardArgs = @($effectiveCommand)
+    if ($SkipManagers.Count -gt 0) { $forwardArgs += @("-Skip", ($SkipManagers -join ',')) }
 
     # Try pwsh first, then powershell.exe
     $exe = if (Get-Command pwsh -ErrorAction SilentlyContinue) { "pwsh" } else { "powershell.exe" }
 
     # Use -File to avoid ampersand parser issues. -ExecutionPolicy Bypass ensures it runs.
     if ($exe -eq "pwsh") {
-        pwsh -NoProfile -ExecutionPolicy Bypass -File "$localScript" $effectiveCommand
+        pwsh -NoProfile -ExecutionPolicy Bypass -File "$localScript" @forwardArgs
     }
     else {
-        powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$localScript" $effectiveCommand
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$localScript" @forwardArgs
     }
 
     $childExit = $LASTEXITCODE
@@ -284,6 +298,9 @@ function Print-Help {
     Write-Host "Options:"
     Write-Host "  -Help, -h       Show this help message and exit"
     Write-Host "  -DryRun, -d     Run in dry-run mode (no changes will be made)"
+    Write-Host "  -Skip, -s LIST  Package managers restore skips, comma-separated:"
+    Write-Host "                  winget, scoop, npm, pipx, bun, pacman (MSYS2);"
+    Write-Host "                  forwarded to install.sh in WSL (apt, brew, nix, ...)"
 }
 
 function Run-Command {
@@ -1746,7 +1763,8 @@ function Invoke-WslInstall {
     # Use `cd ~/dotfiles` so SCRIPT_DIR resolves to the WSL home path and
     # stow targets /home/<user>/ (not /mnt/c/Users/<user>/).
     try {
-        wsl -d Ubuntu -- bash -lc "cd ~/dotfiles && ./install.sh $Subcommand"
+        $skipArg = if ($SkipManagers.Count -gt 0) { " --skip '$($SkipManagers -join ',')'" } else { "" }
+        wsl -d Ubuntu -- bash -lc "cd ~/dotfiles && ./install.sh $Subcommand$skipArg"
         if ($LASTEXITCODE -eq 0) {
             Print-Success "WSL $Subcommand completed."
         }
@@ -1886,6 +1904,141 @@ function Install-WindowsSshServer {
     }
 }
 
+# --- Package managers (restore) ---
+function Test-ManagerSkipped {
+    <#
+    .SYNOPSIS
+        Tells whether a package manager was excluded with -Skip, and says so.
+
+    .PARAMETER Manager
+        The package manager's name as -Skip spells it, e.g. 'winget'.
+
+    .OUTPUTS
+        System.Boolean. $true when the manager is skipped.
+    #>
+    param([string]$Manager)
+    if ($Manager -notin $SkipManagers) { return $false }
+    Print-Warning "Skipping $Manager (-Skip)."
+    return $true
+}
+
+function Install-WingetPackages {
+    <#
+    .SYNOPSIS
+        Installs every package listed in winget-packages.txt; exits when winget is missing.
+    #>
+    Print-Header "Installing winget packages..."
+    if (Test-ManagerSkipped 'winget') { return }
+
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+        Print-Error "winget not found. Please install App Installer from the Microsoft Store."
+        exit 1
+    }
+    if (-not (Test-Path $WingetPackagesFile)) {
+        Print-Warning "$WingetPackagesFile not found. Skipping."
+        Print-Warning "Create it with one winget package ID per line."
+        return
+    }
+
+    $packages = Get-Content $WingetPackagesFile | Where-Object { $_ -and $_ -notmatch '^\s*#' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+    foreach ($pkg in $packages) {
+        Run-Command "winget install --id '$pkg' --accept-package-agreements --accept-source-agreements --silent"
+    }
+    Print-Success "Winget packages installed."
+}
+
+function Install-ScoopPackages {
+    <#
+    .SYNOPSIS
+        Installs scoop if missing, adds the buckets in scoop-buckets.txt and
+        installs the packages in scoop-packages.txt (then sets up clink).
+    #>
+    Print-Header "Installing scoop packages..."
+    if (Test-ManagerSkipped 'scoop') { return }
+
+    if (Get-Command scoop -ErrorAction SilentlyContinue) {
+        Print-Success "scoop is available."
+    }
+    elseif ($DryRun) {
+        Print-Warning "`[DRY RUN`] Would install scoop via get.scoop.sh -RunAsAdmin"
+    }
+    else {
+        Print-Warning "scoop not found. Installing from get.scoop.sh..."
+        try {
+            # scoop refuses an elevated shell by default, and this script runs
+            # as admin; -RunAsAdmin overrides that, scoop still installs per-user.
+            $scoopInstaller = Invoke-RestMethod -Uri "https://get.scoop.sh"
+            Invoke-Expression "& { $scoopInstaller } -RunAsAdmin"
+            $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
+            Print-Success "scoop installed."
+        }
+        catch {
+            Print-Error "Failed to install scoop: $($_.Exception.Message)"
+        }
+    }
+
+    if (-not (Get-Command scoop -ErrorAction SilentlyContinue)) {
+        Print-Warning "scoop not found. Skipping bucket and package installation."
+        return
+    }
+
+    $steps = @(
+        @{ File = $ScoopBucketsFile; Command = 'scoop bucket add'; Done = 'Scoop buckets added.' }
+        @{ File = $ScoopPackagesFile; Command = 'scoop install'; Done = 'Scoop packages installed.' }
+    )
+    foreach ($step in $steps) {
+        if (-not (Test-Path $step.File)) {
+            Print-Warning "$($step.File) not found. Skipping."
+            continue
+        }
+        $entries = Get-Content $step.File | Where-Object { $_ -and $_ -notmatch '^\s*#' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+        foreach ($entry in $entries) {
+            Run-Command "$($step.Command) $entry"
+        }
+        Print-Success $step.Done
+    }
+
+    if (Get-Command clink -ErrorAction SilentlyContinue) {
+        Run-Command "clink autorun install"
+        Run-Command "clink installscripts $env:USERPROFILE\.config\clink"
+    }
+}
+
+function Install-PackageList {
+    <#
+    .SYNOPSIS
+        Installs every package in a list file with a package manager's install command.
+
+    .PARAMETER Manager
+        The manager's executable and -Skip name, e.g. 'npm'.
+
+    .PARAMETER File
+        The list file, one package per line.
+
+    .PARAMETER InstallCommand
+        The command each package name is appended to, e.g. 'npm install -g'.
+    #>
+    param(
+        [string]$Manager,
+        [string]$File,
+        [string]$InstallCommand
+    )
+    Print-Header "Installing $Manager packages..."
+    if (Test-ManagerSkipped $Manager) { return }
+    if (-not (Test-Path $File)) {
+        Print-Warning "$File not found. Skipping."
+        return
+    }
+    if (-not (Get-Command $Manager -ErrorAction SilentlyContinue)) {
+        Print-Warning "$Manager not found. Skipping $Manager package installation."
+        return
+    }
+    foreach ($pkg in (Get-Content $File | Where-Object { $_ })) {
+        Run-Command "$InstallCommand $pkg"
+    }
+    Print-Success "$Manager packages installed."
+}
+
 # --- Restore ---
 function Invoke-Restore {
     <#
@@ -1899,165 +2052,17 @@ function Invoke-Restore {
     Enable-LongPaths
     Configure-GitDefaults
 
-    # 1. Check for winget
-    Print-Header "Checking for winget..."
-    if (Get-Command winget -ErrorAction SilentlyContinue) {
-        Print-Success "winget is available."
-    }
-    else {
-        Print-Error "winget not found. Please install App Installer from the Microsoft Store."
-        exit 1
-    }
-
     Disable-SmartAppControl
+    Install-WingetPackages
+    Install-ScoopPackages
 
-    # 2. Install packages from winget-packages.txt
-    Print-Header "Installing winget packages..."
-    if (Test-Path $WingetPackagesFile) {
-        $packages = Get-Content $WingetPackagesFile | Where-Object { $_ -and $_ -notmatch '^\s*#' }
-        foreach ($pkg in $packages) {
-            $pkg = $pkg.Trim()
-            if ($pkg) {
-                Run-Command "winget install --id '$pkg' --accept-package-agreements --accept-source-agreements --silent"
-            }
-        }
-        Print-Success "Winget packages installed."
-    }
-    else {
-        Print-Warning "$WingetPackagesFile not found. Skipping."
-        Print-Warning "Create it with one winget package ID per line."
-    }
-
-    # 3. Install scoop (https://scoop.sh) if missing
-    Print-Header "Checking for scoop..."
-    if (Get-Command scoop -ErrorAction SilentlyContinue) {
-        Print-Success "scoop is available."
-    }
-    else {
-        Print-Warning "scoop not found. Installing from get.scoop.sh..."
-        if (-not $DryRun) {
-            try {
-                # Scoop refuses to install from an elevated shell by default
-                # because it's a per-user package manager. Since this script
-                # runs as admin (required for Developer Mode, WSL, etc.),
-                # pass -RunAsAdmin to bypass the refusal. Scoop still installs
-                # per-user under $env:USERPROFILE\scoop.
-                $scoopInstaller = Invoke-RestMethod -Uri "https://get.scoop.sh"
-                Invoke-Expression "& { $scoopInstaller } -RunAsAdmin"
-                # Refresh PATH so scoop shims are visible in this session
-                $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
-                Print-Success "scoop installed."
-            }
-            catch {
-                Print-Error "Failed to install scoop: $($_.Exception.Message)"
-            }
-        }
-        else {
-            Print-Warning "`[DRY RUN`] Would install scoop via get.scoop.sh -RunAsAdmin"
-        }
-    }
-
-    # 4. Add scoop buckets from scoop-buckets.txt
-    Print-Header "Adding scoop buckets..."
-    if (Test-Path $ScoopBucketsFile) {
-        if (Get-Command scoop -ErrorAction SilentlyContinue) {
-            $buckets = Get-Content $ScoopBucketsFile | Where-Object { $_ -and $_ -notmatch '^\s*#' }
-            foreach ($bucket in $buckets) {
-                $bucket = $bucket.Trim()
-                if ($bucket) {
-                    Run-Command "scoop bucket add $bucket"
-                }
-            }
-            Print-Success "Scoop buckets added."
-        }
-        else {
-            Print-Warning "scoop not found. Skipping bucket setup."
-        }
-    }
-    else {
-        Print-Warning "$ScoopBucketsFile not found. Skipping."
-    }
-
-    # 5. Install scoop packages from scoop-packages.txt
-    Print-Header "Installing scoop packages..."
-    if (Test-Path $ScoopPackagesFile) {
-        if (Get-Command scoop -ErrorAction SilentlyContinue) {
-            $packages = Get-Content $ScoopPackagesFile | Where-Object { $_ -and $_ -notmatch '^\s*#' }
-            foreach ($pkg in $packages) {
-                $pkg = $pkg.Trim()
-                if ($pkg) {
-                    Run-Command "scoop install $pkg"
-                }
-            }
-            Print-Success "Scoop packages installed."
-
-            # Automatically setup clink autorun if installed
-            if (Get-Command clink -ErrorAction SilentlyContinue) {
-                Run-Command "clink autorun install"
-                Run-Command "clink installscripts $env:USERPROFILE\.config\clink"
-            }
-        }
-        else {
-            Print-Warning "scoop not found. Skipping scoop package installation."
-        }
-    }
-    else {
-        Print-Warning "$ScoopPackagesFile not found. Skipping."
-        Print-Warning "Create it with one scoop package per line (use 'bucket/name' for non-main buckets)."
-    }
-
-    # 6. Install Global NPM Packages
-    Print-Header "Installing Global NPM Packages..."
-    if (Test-Path $NpmGlobalFile) {
-        if (Get-Command npm -ErrorAction SilentlyContinue) {
-            $packages = Get-Content $NpmGlobalFile | Where-Object { $_ }
-            foreach ($pkg in $packages) {
-                Run-Command "npm install -g $pkg"
-            }
-            Print-Success "Global npm packages installed."
-        }
-        else {
-            Print-Warning "npm not found. Skipping npm package installation."
-        }
-    }
-    else {
-        Print-Warning "$NpmGlobalFile not found. Skipping."
-    }
-
-    # 7. Install Pipx Packages
-    Print-Header "Installing Pipx Packages..."
-    if (Test-Path $PipxPackagesFile) {
-        if (Get-Command pipx -ErrorAction SilentlyContinue) {
-            $packages = Get-Content $PipxPackagesFile | Where-Object { $_ }
-            foreach ($pkg in $packages) {
-                Run-Command "pipx install $pkg"
-            }
-            Print-Success "Pipx packages installed."
-        }
-        else {
-            Print-Warning "pipx not found. Skipping pipx package installation."
-        }
-    }
-    else {
-        Print-Warning "$PipxPackagesFile not found. Skipping."
-    }
-
-    # 8. Install Bun Packages
-    Print-Header "Installing Bun Packages..."
-    if (Test-Path $BunPackagesFile) {
-        if (Get-Command bun -ErrorAction SilentlyContinue) {
-            $packages = Get-Content $BunPackagesFile | Where-Object { $_ }
-            foreach ($pkg in $packages) {
-                Run-Command "bun add -g $pkg"
-            }
-            Print-Success "Bun packages installed."
-        }
-        else {
-            Print-Warning "bun not found. Skipping bun package installation."
-        }
-    }
-    else {
-        Print-Warning "$BunPackagesFile not found. Skipping."
+    $globalPackageLists = @(
+        @{ Manager = 'npm'; File = $NpmGlobalFile; Install = 'npm install -g' }
+        @{ Manager = 'pipx'; File = $PipxPackagesFile; Install = 'pipx install' }
+        @{ Manager = 'bun'; File = $BunPackagesFile; Install = 'bun add -g' }
+    )
+    foreach ($list in $globalPackageLists) {
+        Install-PackageList -Manager $list.Manager -File $list.File -InstallCommand $list.Install
     }
 
     # 8b. Configure MSYS2
@@ -2089,7 +2094,8 @@ function Invoke-Restore {
     }
 
     $pacmanExe = "C:\msys64\usr\bin\pacman.exe"
-    if (Test-Path $pacmanExe) {
+    if (Test-ManagerSkipped 'pacman') { }
+    elseif (Test-Path $pacmanExe) {
         Run-Command "C:\msys64\usr\bin\pacman.exe -S --noconfirm tmux zsh"
         Print-Success "tmux and zsh installed via MSYS2 pacman."
     } else {
