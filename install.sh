@@ -4,6 +4,9 @@
 DOTFILES_DIR="${HOME}/dotfiles"
 DOTFILES_REPO="${DOTFILES_REPO:-https://github.com/rdrkr/dotfiles.git}"
 DRY_RUN=false
+# Package managers restore leaves alone (--skip). Unknown names are ignored, so
+# install.ps1 can forward its whole list (winget, scoop, ...) into WSL.
+SKIP_MANAGERS=()
 
 # --- Bootstrap ---
 # When the script is executed remotely (e.g. curl | bash), BASH_SOURCE[0]
@@ -180,6 +183,9 @@ print_help() {
   echo "Options:"
   echo "  -h, --help     Show this help message and exit"
   echo "  -d, --dry-run  Run the script in dry-run mode (no changes will be made)"
+  echo "  -s, --skip LIST"
+  echo "                 Package managers restore skips, comma-separated:"
+  echo "                 brew, apt, dnf, pacman, zypper, npm, pipx, bun, nix"
   echo ""
   echo "Supported platforms: macOS, Linux (apt, dnf, pacman, zypper), WSL"
 }
@@ -189,6 +195,63 @@ run_command() {
     echo -e "${C_YELLOW}[DRY RUN] Would execute: $1${NC}"
   else
     eval "$1"
+  fi
+}
+
+##
+# Tells whether a package manager was excluded with --skip, and says so.
+# Arguments: $1 the manager's name as --skip spells it (e.g. npm).
+# Returns 0 when it is skipped, 1 otherwise.
+##
+is_skipped() {
+  local manager
+  for manager in "${SKIP_MANAGERS[@]}"; do
+    if [ "$manager" = "$1" ]; then
+      print_warning "Skipping $1 (--skip)."
+      return 0
+    fi
+  done
+  return 1
+}
+
+##
+# Installs every package in a list file with a package manager's install command.
+# Arguments: $1 the manager's executable and --skip name, $2 the list file (one
+# package per line), $3 the command each package name is appended to.
+##
+install_package_list() {
+  local manager="$1" file="$2" install="$3" package
+  print_header "Installing ${manager} packages..."
+  is_skipped "$manager" && return 0
+  if [ ! -f "$file" ]; then
+    print_warning "$file not found. Skipping."
+    return 0
+  fi
+  if ! command -v "$manager" &>/dev/null; then
+    print_warning "$manager not found. Skipping $manager package installation."
+    return 0
+  fi
+  if [ "$DRY_RUN" = true ]; then
+    print_warning "[DRY RUN] Would install packages from $file"
+    return 0
+  fi
+  while read -r package; do
+    [ -n "$package" ] && run_command "$install $package"
+  done <"$file"
+  print_success "$manager packages installed."
+}
+
+##
+# Points npm's global prefix at a user-writable directory on Linux, where the
+# default prefix needs root and global installs fail with EACCES.
+##
+set_linux_npm_prefix() {
+  local npm_prefix="${HOME}/.npm-global"
+  if [ "$(npm config get prefix)" != "$npm_prefix" ]; then
+    run_command "mkdir -p $npm_prefix"
+    run_command "npm config set prefix $npm_prefix"
+    export PATH="$npm_prefix/bin:$PATH"
+    print_success "npm global prefix set to $npm_prefix."
   fi
 }
 
@@ -323,6 +386,7 @@ install_system_packages() {
 # Installs Homebrew if needed, then runs brew bundle from the Brewfile.
 install_macos_packages() {
   print_header "Checking for Homebrew..."
+  is_skipped brew && return 0
   if ! command -v brew &>/dev/null; then
     print_warning "Installing Xcode Command Line Tools..."
     xcode-select --install || true
@@ -363,11 +427,18 @@ install_macos_packages() {
 # --- Linux Package Installation ---
 # Installs native distro packages, then Linuxbrew and Brewfile packages.
 install_linux_packages() {
-  print_header "Updating package index ($PKG_MANAGER)..."
-  run_command "$PKG_UPDATE"
+  local skip_native=false
+  is_skipped "$PKG_MANAGER" && skip_native=true
+
+  if [ "$skip_native" = false ]; then
+    print_header "Updating package index ($PKG_MANAGER)..."
+    run_command "$PKG_UPDATE"
+  fi
 
   print_header "Installing system packages ($PKG_MANAGER)..."
-  if [ -f "$PKG_LIST_FILE" ]; then
+  if [ "$skip_native" = true ]; then
+    :
+  elif [ -f "$PKG_LIST_FILE" ]; then
     # Build the exclude set: apt-specific exclusions for WSL (GUI/boot/kernel
     # packages that don't belong in a Windows-hosted Linux distro).
     local -A excluded=()
@@ -479,6 +550,7 @@ install_zsh() {
 # This provides the same CLI toolset available on macOS.
 install_linuxbrew() {
   print_header "Checking for Linuxbrew..."
+  is_skipped brew && return 0
   if ! command -v brew &>/dev/null; then
     # Linuxbrew requires build-essential/gcc and curl
     case "$PKG_MANAGER" in
@@ -560,6 +632,7 @@ NIX_DEVSHELLS_DIR="${SCRIPT_DIR}/.config/nix-devshells"
 
 install_nix() {
   print_header "Checking for Nix package manager..."
+  is_skipped nix && return 0
   if command -v nix &>/dev/null; then
     print_success "Nix is already installed."
   else
@@ -1029,78 +1102,18 @@ restore() {
     fi
   fi
 
-  # 3. Install Global NPM Packages
-  print_header "Installing Global NPM Packages..."
-  if [ -f "$NPM_GLOBAL_FILE" ]; then
-    if command -v npm &>/dev/null; then
-      # On Linux, set a user-writable npm prefix to avoid EACCES errors
-      if [ "$OS_TYPE" = "linux" ]; then
-        local npm_prefix="${HOME}/.npm-global"
-        if [ "$(npm config get prefix)" != "$npm_prefix" ]; then
-          run_command "mkdir -p $npm_prefix"
-          run_command "npm config set prefix $npm_prefix"
-          export PATH="$npm_prefix/bin:$PATH"
-          print_success "npm global prefix set to $npm_prefix."
-        fi
-      fi
-      if [ "$DRY_RUN" = false ]; then
-        while read -r package; do
-          if [ -n "$package" ]; then
-            run_command "npm install -g $package"
-          fi
-        done <"$NPM_GLOBAL_FILE"
-      else
-        print_warning "[DRY RUN] Would install packages from $NPM_GLOBAL_FILE"
-      fi
-      print_success "Global npm packages installed."
-    else
-      print_warning "npm not found. Skipping npm package installation."
-    fi
-  else
-    print_warning "$NPM_GLOBAL_FILE not found. Skipping."
+  # 3. Install global npm, pipx and bun packages
+  if [ "$OS_TYPE" = "linux" ] && command -v npm &>/dev/null; then
+    set_linux_npm_prefix
   fi
-
-  # 4. Install Pipx Packages
-  print_header "Installing Pipx Packages..."
-  if [ -f "$PIPX_PACKAGES_FILE" ]; then
-    if command -v pipx &>/dev/null; then
-      if [ "$DRY_RUN" = false ]; then
-        while read -r package; do
-          if [ -n "$package" ]; then
-            run_command "pipx install $package"
-          fi
-        done <"$PIPX_PACKAGES_FILE"
-      else
-        print_warning "[DRY RUN] Would install packages from $PIPX_PACKAGES_FILE"
-      fi
-      print_success "Pipx packages installed."
-    else
-      print_warning "pipx not found. Skipping pipx package installation."
-    fi
-  else
-    print_warning "$PIPX_PACKAGES_FILE not found. Skipping."
-  fi
-
-  # 5. Install Bun Packages
-  print_header "Installing Bun Packages..."
-  if [ -f "$BUN_PACKAGES_FILE" ]; then
-    if command -v bun &>/dev/null; then
-      if [ "$DRY_RUN" = false ]; then
-        while read -r package; do
-          if [ -n "$package" ]; then
-            run_command "bun add -g $package"
-          fi
-        done <"$BUN_PACKAGES_FILE"
-      else
-        print_warning "[DRY RUN] Would install packages from $BUN_PACKAGES_FILE"
-      fi
-      print_success "Bun packages installed."
-    else
-      print_warning "bun not found. Skipping bun package installation."
-    fi
-  else
-    print_warning "$BUN_PACKAGES_FILE not found. Skipping."
-  fi
+  local list manager file install
+  for list in \
+    "npm|$NPM_GLOBAL_FILE|npm install -g" \
+    "pipx|$PIPX_PACKAGES_FILE|pipx install" \
+    "bun|$BUN_PACKAGES_FILE|bun add -g"; do
+    IFS='|' read -r manager file install <<<"$list"
+    install_package_list "$manager" "$file" "$install"
+  done
 
   # 5b. Set up openssh-server to auto-start on boot (Linux/WSL only)
   if [ "$OS_TYPE" = "linux" ]; then
@@ -1378,6 +1391,15 @@ while [[ $# -gt 0 ]]; do
   -d | --dry-run)
     DRY_RUN=true
     shift
+    ;;
+  -s | --skip)
+    if [ -z "${2:-}" ]; then
+      print_error "--skip needs a comma-separated list of package managers."
+      exit 1
+    fi
+    IFS=',' read -r -a skip_list <<<"$(echo "$2" | tr '[:upper:]' '[:lower:]' | tr -d ' ')"
+    SKIP_MANAGERS+=("${skip_list[@]}")
+    shift 2
     ;;
   restore | backup | schedule | __commit-backup)
     COMMAND=$key
