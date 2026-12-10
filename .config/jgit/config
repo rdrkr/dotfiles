@@ -34,3 +34,6 @@
 [filesystem "JetBrains s.r.o.|25.0.4.1|-1370754229"]
 	timestampResolution = 1507 microseconds
 	minRacyThreshold = 0 nanoseconds
+[filesystem "JetBrains s.r.o.|25.0.5.1|-1370754229"]
+	timestampResolution = 1549 microseconds
+	minRacyThreshold = 0 nanoseconds
