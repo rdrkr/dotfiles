@@ -1,5 +1,6 @@
 @google/gemini-cli
 @homebridge-plugins/homebridge-camera-ffmpeg
+@homebridge-plugins/homebridge-eufy
 esbuild
 fastify
 homebridge-androidtv-ultimate
