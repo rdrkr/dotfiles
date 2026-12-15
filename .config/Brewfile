@@ -47,8 +47,6 @@ brew "cmatrix"
 brew "cocoapods"
 # Container runtimes on MacOS (and Linux) with minimal setup
 brew "colima", restart_service: :changed
-# Window border around the focused window (configured in ~/.config/borders/bordersrc)
-brew "felixkratz/formulae/borders", restart_service: :changed
 # Libraries to talk to Microsoft SQL Server and Sybase databases
 brew "freetds"
 # Postgres C API library
