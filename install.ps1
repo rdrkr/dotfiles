@@ -79,8 +79,9 @@ if ($Command -and $Command -notin $ValidCommands) {
 # Require elevation upfront for any command that changes system state.
 # Developer Mode, wsl --install, and some winget packages all need admin;
 # a single early check produces one clear message instead of per-step
-# warnings mid-run. Skipped for help/dry-run since those don't mutate.
-$needsAdmin = if ($Command) { $Command -in @("restore", "backup", "schedule") } else { $true }
+# warnings mid-run. Skipped for help/dry-run since those don't mutate, and
+# for backup, which the hourly task runs without elevation.
+$needsAdmin = if ($Command) { $Command -in @("restore", "schedule") } else { $true }
 if ($needsAdmin -and -not $Help -and -not $DryRun) {
     $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
