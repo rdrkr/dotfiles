@@ -626,6 +626,40 @@ function ua {
     node $tsx "$runner\run-tasks.ts" "$runner\update-$($global:_OS).yaml" @runnerArgs
 }
 
+function adb-tunnel {
+    <#
+    .SYNOPSIS
+        Opens the SSH tunnel to the adb server next to the USB Android devices on the remote device host.
+    .DESCRIPTION
+        Runs scripts/android-remote/adb-tunnel.ps1 in the foreground; Ctrl-C closes it. See
+        scripts/android-remote/README.md.
+    #>
+    & "$env:USERPROFILE\dotfiles\scripts\android-remote\adb-tunnel.ps1" @args
+}
+
+function mirror-ms3a {
+    <#
+    .SYNOPSIS
+        Mirrors and controls an Android device on the remote device host with scrcpy, over adb-tunnel.
+    .DESCRIPTION
+        Runs scripts/android-remote/mirror-ms3a.ps1: the MS3A by default, another device with -Serial.
+    .EXAMPLE
+        mirror-ms3a -Serial 40e2e4a3
+    #>
+    & "$env:USERPROFILE\dotfiles\scripts\android-remote\mirror-ms3a.ps1" @args
+}
+
+function adb-remote {
+    <#
+    .SYNOPSIS
+        Points this shell's adb at the server behind adb-tunnel.
+    .DESCRIPTION
+        Sets ADB_SERVER_SOCKET for this shell only, never machine-wide (see
+        scripts/android-remote/README.md).
+    #>
+    $env:ADB_SERVER_SOCKET = 'tcp:localhost:5038'
+}
+
 # claude code aliases
 function cc { claude --dangerously-skip-permissions @args }
 function ccs { & "$env:USERPROFILE\dotfiles\scripts\ccswitch.ps1" @args }
