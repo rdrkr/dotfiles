@@ -2497,32 +2497,30 @@ function Invoke-Schedule {
 
     $taskName = "DotfilesBackup"
     $scriptPath = Join-Path $ScriptDir "install.ps1"
+    # Full path: Task Scheduler cannot find the Store's pwsh alias by name. The
+    # alias comes first because the versioned path behind it changes on update.
+    $exe = @(
+        (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe')
+        (Get-Command pwsh, powershell.exe -CommandType Application -ErrorAction SilentlyContinue).Source
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+    $arguments = "--headless `"$exe`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$scriptPath`" backup"
 
     if ($DryRun) {
-        $exe = if (Get-Command pwsh -ErrorAction SilentlyContinue) { "pwsh" } else { "powershell.exe" }
         Print-Warning "`[DRY RUN`] Would create scheduled task '$taskName' running hourly."
-        Print-Warning "`[DRY RUN`] Command: $exe -NoProfile -ExecutionPolicy Bypass -File `"$scriptPath`" backup"
+        Print-Warning "`[DRY RUN`] Command: conhost.exe $arguments"
         return
     }
 
-    $existingTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-    if ($existingTask) {
-        Print-Success "Scheduled task '$taskName' already exists."
+    $action = New-ScheduledTaskAction -Execute (Join-Path $env:WINDIR 'System32\conhost.exe') -Argument $arguments -WorkingDirectory $ScriptDir
+    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Hours 1)
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+    try {
+        Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Description "Hourly dotfiles backup" -Force -ErrorAction Stop | Out-Null
+        Print-Success "Backup scheduled to run hourly via Task Scheduler."
     }
-    else {
-        $exe = if (Get-Command pwsh -ErrorAction SilentlyContinue) { "pwsh" } else { "powershell.exe" }
-        # Use -File for consistency and to avoid ampersand parser errors in scheduled tasks.
-        $action = New-ScheduledTaskAction -Execute "$exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$scriptPath`" backup"
-        $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Hours 1)
-        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-        Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Description "Hourly dotfiles backup" | Out-Null
-        if ($?) {
-            Print-Success "Backup scheduled to run hourly via Task Scheduler."
-        }
-        else {
-            Print-Error "Failed to create scheduled task."
-            exit 1
-        }
+    catch {
+        Print-Error "Failed to create scheduled task: $($_.Exception.Message)"
+        exit 1
     }
 
     # continuous dotfiles-sync with the peer machine (see scripts\dotfiles-sync.ps1)
