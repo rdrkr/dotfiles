@@ -14,3 +14,5 @@
 .config/*-packages-windows.txt
 .config/nvim/lazy-lock.json
 .claude/settings.json
+.claude/session-env/
+.claude/cc-plugin-buddy/
