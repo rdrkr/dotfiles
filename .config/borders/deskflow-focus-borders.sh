@@ -11,10 +11,10 @@
 # .config/komorebi/deskflow-focus-borders.ps1).
 #
 # Deskflow has no hooks, but the client logs `entering computer` /
-# `leaving computer` (and `connected to server` / `disconnected from server`).
+# `leaving computer`, and its connects and disconnects.
 # This script tails that log; Deskflow must have file logging on (Deskflow
-# GUI -> Settings -> "Log to file", path below). Calling `borders` while it is
-# already running updates the running instance live.
+# GUI -> Settings -> "Log to file", path below). Calling `borders` while the
+# Homebrew service's instance is running updates that instance live.
 #
 # Started from AeroSpace's after-startup-command. Single-instance: a new run
 # stops the previous one first, so running it again by hand is safe. It
@@ -37,25 +37,46 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 LOG="${DESKFLOW_LOG:-$HOME/Library/Logs/Deskflow/deskflow.log}"
 
-# Active-border colour when this Mac has input (same as .aerospace.toml's
-# borders line and bordersrc) and when it does not (fully transparent).
+# Active-border colour when this Mac has input (same as bordersrc) and when it
+# does not (fully transparent).
 ON_COLOR=0xffebdbb2
 OFF_COLOR=0x00000000
 
 # Last state applied: "on", "off", or empty when not yet known.
 state=""
 
+# State the border should be in; differs from `state` while an update is pending.
+wanted=on
+
+# update_borders COLOR
+#   Sets the running instance's active-border colour. With no instance up yet
+#   (login, service restart) `borders` becomes a resident instance itself
+#   instead of returning, which would block this script and leave a duplicate
+#   drawing over the real one, so a call that lingers is killed and reported as
+#   a failure.
+update_borders() {
+  local pid
+  borders active_color="$1" >/dev/null 2>&1 &
+  pid=$!
+  for _ in {1..20}; do
+    sleep 0.05
+    kill -0 "$pid" 2>/dev/null || { wait "$pid"; return; }
+  done
+  kill "$pid" 2>/dev/null
+  wait "$pid" 2>/dev/null
+  return 1
+}
+
 # set_border STATE
 #   Shows ("on") or hides ("off") the active-window border, skipping the
-#   `borders` call when STATE is already in effect.
+#   `borders` call when STATE is already in effect. A failed update leaves
+#   `state` unchanged, so the main loop tries again.
 set_border() {
-  [[ "$1" == "$state" ]] && return
-  if [[ "$1" == on ]]; then
-    borders active_color="$ON_COLOR"
-  else
-    borders active_color="$OFF_COLOR"
-  fi
-  state="$1"
+  local color="$ON_COLOR"
+  wanted="$1"
+  [[ "$wanted" == "$state" ]] && return
+  [[ "$wanted" == off ]] && color="$OFF_COLOR"
+  update_borders "$color" && state="$wanted"
 }
 
 # stop_previous
@@ -119,11 +140,13 @@ while true; do
       # vanishes (Dell asleep, network drop, keep-alive timeout) logs
       # "server is dead" and then "failed to connect to server: ..." retries.
       *"disconnected from server"* | *"entering computer"* | \
-        *"server is dead"* | *"failed to connect to server"*)
+        *"stopped client"* | *"server is dead"* | *"failed to connect to server"*)
         set_border on ;;
       # A client can never hold the cursor at the moment it connects, so input
-      # is on the Dell then.
-      *"leaving computer"* | *"connected to server"*)
+      # is on the Dell then. Deskflow 1.27 logs "connected to server" only at
+      # debug level; "connected to secure socket" is its INFO-level equivalent.
+      *"leaving computer"* | *"connected to server"* | \
+        *"connected to secure socket"*)
         set_border off ;;
     esac
   elif kill -0 "$tail_pid" 2>/dev/null; then
@@ -133,7 +156,8 @@ while true; do
     # quit, log rotated mid-event): if the border is hidden but there is no
     # live connection, input must be local.
     ensure_log_dir
-    [[ "$state" == off ]] && ! connected && set_border on
+    [[ "$wanted" == off ]] && ! connected && wanted=on
+    set_border "$wanted"
   else
     break # tail ended
   fi

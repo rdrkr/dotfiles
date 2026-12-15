@@ -1,4 +1,9 @@
 #!/bin/bash
+#
+# The only place JankyBorders is configured. The Homebrew service
+# (homebrew.mxcl.borders) owns the one running instance and runs this file;
+# window managers must not start `borders` themselves, because instances that
+# start together all stay resident and later updates reach only one of them.
 
 options=(
   style=round
@@ -7,6 +12,7 @@ options=(
   active_color=0xffebdbb2   # 0xff98971a
   inactive_color=0x00000000 # 0xffebdbb2
   #background_color=0x00282828
+  blacklist="iPhone Mirroring"
 )
 
 borders "${options[@]}"

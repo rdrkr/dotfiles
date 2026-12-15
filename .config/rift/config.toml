@@ -58,7 +58,6 @@ auto_focus_blacklist = []
 
 run_on_start = [
   "rift-cli subscribe cli --event windows_changed --command sh --args -c --args \"$HOME/.config/rift/update_aerospacebar.sh\"",
-  'borders active_color=0xffebdbb2 inactive_color=0x00000000 width=5.0 style=round hidpi=on blacklist="iPhone Mirroring"',
 ]
 
 # Hot Reloading
