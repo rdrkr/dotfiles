@@ -16,3 +16,4 @@
 .claude/settings.json
 .claude/session-env/
 .claude/cc-plugin-buddy/
+.config/windows-personalization.reg
