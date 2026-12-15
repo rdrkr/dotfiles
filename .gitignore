@@ -127,3 +127,9 @@ node_modules/
 
 # rootshell push-notification sender credential, paired per machine (see .syncsecrets)
 .config/rootshell-push/config.json
+
+# Claude Code per-session state, rewritten by every session
+.claude/session-env/
+
+# cc-plugin-buddy state, rewritten while Claude Code runs
+.claude/cc-plugin-buddy/
