@@ -8,6 +8,7 @@ tap "glzr-io/tap"
 tap "hamed-elfayome/claude-usage"
 tap "hitblast/tap"
 tap "mediosz/tap"
+tap "mh-mobile/tap"
 tap "mocki-toki/formulae"
 tap "nikitabobko/tap"
 tap "oven-sh/bun"
@@ -354,6 +355,7 @@ cask "plex-media-server"
 cask "protonvpn"
 # Control your tools with a few keystrokes
 cask "raycast"
+cask "mh-mobile/tap/roamrun"
 # Rust IDE
 cask "rustrover"
 # Tool that provides consistent, highly configurable symbols for apps
