@@ -27,6 +27,7 @@
   "trustedcasks": [
     "alexstrnik/browserino/browserino",
     "alexstrnik/browserino/browseros",
+    "mh-mobile/tap/roamrun",
     "rdrkr/tap/aerospacebar",
     "xtool-org/tap/xtool"
   ]
