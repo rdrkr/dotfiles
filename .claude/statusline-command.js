@@ -4,7 +4,7 @@
  * Claude Code Status Line Command
  *
  * This script generates a formatted status line for the Claude CLI.
- * It displays account info, working directory, active model, git branch,
+ * It displays account info, working directory, active model and effort, git branch,
  * and usage statistics (session and weekly).
  *
  * Configuration:
@@ -22,6 +22,9 @@ cat << 'EOF' | node ~/.claude/statusline-command.js
   "model": {
     "id": "claude-opus-4-6",
     "display_name": "Opus"
+  },
+  "effort": {
+    "level": "high"
   },
   "workspace": {
     "current_dir": "/current/working/directory",
@@ -124,11 +127,13 @@ if (dirMatch) {
 }
 
 let model_name = '';
+let effort_level = '';
 try {
   const parsed = JSON.parse(inputStr);
   if (parsed && parsed.model && parsed.model.display_name) {
     model_name = parsed.model.display_name;
   }
+  effort_level = parsed?.effort?.level ?? '';
 } catch (e) {
   // Not valid JSON or field missing
 }
@@ -193,6 +198,7 @@ if (show_dir === 1 && current_dir) {
 let model_text = '';
 if (show_model === 1 && model_name) {
   model_text = `${PURPLE}${model_name}${RESET}`;
+  if (effort_level) model_text += `${GRAY} | ${RESET}${PURPLE}${effort_level}${RESET}`;
 }
 
 let branch_text = '';

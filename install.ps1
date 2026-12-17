@@ -242,8 +242,6 @@ $WindowsTerminalConfigDir = Join-Path $ScriptDir ".config\windows-terminal"
 $WindowsTerminalLocalState = Join-Path $env:LOCALAPPDATA "Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState"
 $WarpConfigDir = Join-Path $ScriptDir ".warp"
 $WarpLocalState = Join-Path $env:LOCALAPPDATA "warp\Warp\config"
-$QtCreatorConfigDir = Join-Path $ScriptDir ".config\qtcreator"
-$QtCreatorLocalState = Join-Path $env:APPDATA "QtProject\qtcreator"
 $WallpapersDir = Join-Path $ScriptDir ".wallpapers"
 $DotfilesTarget = $env:USERPROFILE
 
@@ -467,64 +465,6 @@ function Create-Symlinks {
     }
 }
 
-
-function Link-QtCreatorFolder {
-    <#
-    .SYNOPSIS
-        Creates a junction from %APPDATA%\QtProject\qtcreator to the dotfiles
-        repo's .config\qtcreator directory. Used during restore so Qt Creator
-        settings are managed directly from the repo.
-
-    .DESCRIPTION
-        Replaces any existing qtcreator folder at the target with a junction
-        pointing back to the repo. Since the repo owns the files, no separate
-        backup step is needed -- edits in Qt Creator write through the
-        junction into the repo working tree.
-    #>
-    Print-Header "Linking Qt Creator configuration..."
-
-    $src = $QtCreatorConfigDir
-    $dest = $QtCreatorLocalState
-
-    if (-not (Test-Path $src)) {
-        Print-Warning "Qt Creator config not found in dotfiles repo ($src). Skipping."
-        return
-    }
-
-    if ($DryRun) {
-        Print-Warning "`[DRY RUN`] Would junction $dest -> $src"
-        return
-    }
-
-    try {
-        # Ensure parent directory exists
-        $parent = Split-Path -Parent $dest
-        if (-not (Test-Path $parent)) {
-            New-Item -ItemType Directory -Path $parent -Force | Out-Null
-        }
-
-        # Remove existing target (junction, symlink, or real directory)
-        if (Test-Path -LiteralPath $dest) {
-            $item = Get-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
-            if ($item.LinkType) {
-                Print-Warning "Already linked, skipping: $dest"
-                return
-            }
-            else {
-                Remove-Item -Path $dest -Recurse -Force
-                Print-Warning "Removed existing directory: $dest"
-            }
-        }
-
-        $escDest = [Management.Automation.WildcardPattern]::Escape($dest)
-        $escSrc = [Management.Automation.WildcardPattern]::Escape($src)
-        New-Item -ItemType Junction -Path $escDest -Target $escSrc -ErrorAction Stop | Out-Null
-        Print-Success "Linked: $dest -> $src"
-    }
-    catch {
-        Print-Error "Failed to link Qt Creator config: $($_.Exception.Message)"
-    }
-}
 
 function Test-IsAdmin {
     <#
@@ -2165,24 +2105,21 @@ function Invoke-Restore {
     # 10. Create symlinks
     Create-Symlinks
 
-    # 10a. Junction Qt Creator config from repo to %APPDATA%\QtProject\qtcreator
-    Link-QtCreatorFolder
-
-    # 10b. Now that %USERPROFILE%\.config exists as a junction, persist
+    # 10a. Now that %USERPROFILE%\.config exists as a junction, persist
     # XDG_CONFIG_HOME so non-zsh sessions resolve it too.
     Set-XdgConfigHome
 
-    # 10c. Hardlink Windows Terminal settings from the repo into LocalState.
+    # 10b. Hardlink Windows Terminal settings from the repo into LocalState.
     # Runs after Create-Symlinks (and therefore after winget installs WT)
     # so the package's LocalState folder exists (or is creatable).
     Link-WindowsTerminalSettings
 
     Link-WarpSettings
 
-    # 10d. Link PowerShell Profile.
+    # 10c. Link PowerShell Profile.
     Link-PowerShellProfile
 
-    # 10e. Install Fonts
+    # 10d. Install Fonts
     Install-Fonts
 
     # 11. Apply Windows theme + wallpaper

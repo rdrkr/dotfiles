@@ -88,7 +88,9 @@ node_modules/
 /.vs/slnx.sqlite
 /.config/go/telemetry/local
 /.config/nix-devshells/*/flake.lock
-/.qtcreator/project.json
+/.qtcreator
+/.config/qtcreator
+/.config/QtProject
 /.gemini/config/.migrated
 /.gemini/config/mcp_config.json
 /.gemini/antigravity-ide

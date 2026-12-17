@@ -697,96 +697,6 @@ install_nix() {
   echo -e "  Use ${C_SAPPHIRE}nix develop ~/.config/nix-devshells/gcc-12.4.0${NC} to enter a GCC 12.4.0 shell"
 }
 
-# --- Qt Creator Configuration ---
-# Qt Creator stores its configuration in platform-specific locations.
-# These functions sync between those locations and .config/qtcreator in
-# the dotfiles repo so settings are portable across macOS, Linux, and Windows.
-
-# Returns the platform-specific Qt Creator config directory.
-qtcreator_local_dir() {
-  case "$OS_TYPE" in
-  macos)  echo "${HOME}/Library/Application Support/QtProject/qtcreator" ;;
-  linux)  echo "${HOME}/.config/QtProject/qtcreator" ;;
-  *)      echo "" ;;
-  esac
-}
-
-# Copies Qt Creator configuration from the dotfiles repo into the
-# platform-specific location.
-restore_qtcreator() {
-  print_header "Restoring Qt Creator configuration..."
-
-  local repo_dir="${SCRIPT_DIR}/.config/qtcreator"
-  local live_dir
-  live_dir="$(qtcreator_local_dir)"
-
-  if [ -z "$live_dir" ]; then
-    print_warning "Unsupported platform for Qt Creator restore. Skipping."
-    return
-  fi
-
-  if [ ! -d "$repo_dir" ]; then
-    print_warning "Qt Creator config not found in dotfiles repo ($repo_dir). Skipping."
-    return
-  fi
-
-  if [ "$DRY_RUN" = true ]; then
-    print_warning "[DRY RUN] Would copy $repo_dir -> $live_dir"
-    return
-  fi
-
-  # Ensure parent directory exists
-  mkdir -p "$(dirname "$live_dir")"
-
-  # Remove existing target and do a clean copy
-  if [ -e "$live_dir" ] || [ -L "$live_dir" ]; then
-    rm -rf "$live_dir"
-    print_warning "Removed existing Qt Creator config at $live_dir."
-  fi
-
-  cp -R "$repo_dir" "$live_dir"
-  print_success "Copied Qt Creator config to $live_dir."
-}
-
-# Copies Qt Creator configuration from the platform-specific location
-# back into the dotfiles repo.
-backup_qtcreator() {
-  print_header "Backing up Qt Creator configuration..."
-
-  local repo_dir="${SCRIPT_DIR}/.config/qtcreator"
-  local live_dir
-  live_dir="$(qtcreator_local_dir)"
-
-  if [ -z "$live_dir" ]; then
-    print_warning "Unsupported platform for Qt Creator backup. Skipping."
-    return
-  fi
-
-  if [ ! -d "$live_dir" ]; then
-    print_warning "Qt Creator config not found at $live_dir. Skipping."
-    return
-  fi
-
-  # If the live copy is a symlink, there is nothing to sync
-  if [ -L "$live_dir" ]; then
-    print_warning "Qt Creator config at $live_dir is a symlink. Nothing to back up."
-    return
-  fi
-
-  if [ "$DRY_RUN" = true ]; then
-    print_warning "[DRY RUN] Would mirror $live_dir -> $repo_dir"
-    return
-  fi
-
-  # Mirror: remove repo copy and replace with live copy
-  if [ -e "$repo_dir" ]; then
-    rm -rf "$repo_dir"
-  fi
-
-  cp -R "$live_dir" "$repo_dir"
-  print_success "Backed up Qt Creator config to $repo_dir."
-}
-
 # --- OpenSSH Server Setup ---
 # Ensures openssh-server is installed, enabled to start on boot, and running.
 # On WSL, systemd may not be available so we fall back to service(8).
@@ -1125,13 +1035,6 @@ restore() {
     install_nix
   fi
 
-  # 5c. Restore Qt Creator configuration (skip in WSL -- Windows manages it)
-  if [ "$IS_WSL" = true ]; then
-    print_warning "WSL detected. Skipping Qt Creator restore (managed by Windows)."
-  else
-    restore_qtcreator
-  fi
-
   run_stow
 
   # 6. macOS-only: Apply cutler configuration
@@ -1240,13 +1143,6 @@ backup() {
     fi
   else
     print_warning "bun not found. Skipping bun backup."
-  fi
-
-  # Back up Qt Creator configuration (skip in WSL -- Windows manages it)
-  if [ "$IS_WSL" = true ]; then
-    print_warning "WSL detected. Skipping Qt Creator backup (managed by Windows)."
-  else
-    backup_qtcreator
   fi
 
   run_stow "backup"
