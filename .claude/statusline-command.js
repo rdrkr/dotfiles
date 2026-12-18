@@ -138,23 +138,28 @@ try {
   // Not valid JSON or field missing
 }
 
-const BLUE = '\x1b[0;34m';
-const GREEN = '\x1b[0;32m';
-const GRAY = '\x1b[0;90m';
-const YELLOW = '\x1b[0;33m';
-const PURPLE = '\x1b[0;35m';
+/**
+ * Builds a truecolor foreground escape sequence.
+ * @param {string} hex Color as six hex digits, without a leading '#'.
+ * @returns {string} The ANSI escape sequence.
+ */
+const fg = hex => `\x1b[0;38;2;${hex.match(/../g).map(c => parseInt(c, 16)).join(';')}m`;
+
+/** Gruvbox Material dark (medium) foreground colors. */
+const RED = fg('ea6962');
+const ORANGE = fg('e78a4e');
+const YELLOW = fg('d8a657');
+const GREEN = fg('a9b665');
+const BLUE = fg('7daea3');
+const PURPLE = fg('d3869b');
+const GRAY = fg('928374');
 const RESET = '\x1b[0m';
 
-const LEVEL_1 = '\x1b[38;5;22m';
-const LEVEL_2 = '\x1b[38;5;28m';
-const LEVEL_3 = '\x1b[38;5;34m';
-const LEVEL_4 = '\x1b[38;5;100m';
-const LEVEL_5 = '\x1b[38;5;142m';
-const LEVEL_6 = '\x1b[38;5;178m';
-const LEVEL_7 = '\x1b[38;5;172m';
-const LEVEL_8 = '\x1b[38;5;166m';
-const LEVEL_9 = '\x1b[38;5;160m';
-const LEVEL_10 = '\x1b[38;5;124m';
+/** Usage colors as [highest percentage, color], ascending; keyed by COLORFUL_USAGE. */
+const USAGE_COLORS = {
+  0: [[60, GRAY], [80, ORANGE], [Infinity, RED]],
+  1: [[30, GREEN], [60, YELLOW], [80, ORANGE], [Infinity, RED]]
+};
 
 const separator = `${GRAY} │ ${RESET}`;
 
@@ -198,7 +203,7 @@ if (show_dir === 1 && current_dir) {
 let model_text = '';
 if (show_model === 1 && model_name) {
   model_text = `${PURPLE}${model_name}${RESET}`;
-  if (effort_level) model_text += `${GRAY} | ${RESET}${PURPLE}${effort_level}${RESET}`;
+  if (effort_level) model_text += `${GRAY} | ${RESET}${ORANGE}${effort_level}${RESET}`;
 }
 
 let branch_text = '';
@@ -232,26 +237,7 @@ function format_usage_str(util, resets_at, is_weekly, acc_prefix, acc_color, con
 
   if (util !== null && util !== undefined && util !== 'ERROR' && /^\d+$/.test(util.trim())) {
     let utilNum = parseInt(util.trim(), 10);
-    let usage_color = '';
-
-    if (colorful_usage === 1) {
-      if (utilNum <= 10) usage_color = LEVEL_1;
-      else if (utilNum <= 20) usage_color = LEVEL_2;
-      else if (utilNum <= 30) usage_color = LEVEL_3;
-      else if (utilNum <= 40) usage_color = LEVEL_4;
-      else if (utilNum <= 50) usage_color = LEVEL_5;
-      else if (utilNum <= 60) usage_color = LEVEL_6;
-      else if (utilNum <= 70) usage_color = LEVEL_7;
-      else if (utilNum <= 80) usage_color = LEVEL_8;
-      else if (utilNum <= 90) usage_color = LEVEL_9;
-      else usage_color = LEVEL_10;
-    } else {
-      if (utilNum <= 60) usage_color = GRAY;
-      else if (utilNum <= 70) usage_color = LEVEL_7;
-      else if (utilNum <= 80) usage_color = LEVEL_8;
-      else if (utilNum <= 90) usage_color = LEVEL_9;
-      else usage_color = LEVEL_10;
-    }
+    const usage_color = USAGE_COLORS[colorful_usage === 1 ? 1 : 0].find(([max]) => utilNum <= max)[1];
 
     let progress_bar = '';
     if (bar_flag === 1) {
