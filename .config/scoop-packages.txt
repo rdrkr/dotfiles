@@ -1,0 +1,10 @@
+7zip
+clink
+extras/psreadline
+jdtls
+kotlin
+kotlin-lsp
+maven
+mole
+pipx
+resvg
