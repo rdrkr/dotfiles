@@ -63,27 +63,53 @@ foreach ($p in $pathDirs) {
     }
 }
 
+function Test-SymlinkBlocked {
+    <#
+    .SYNOPSIS
+        Returns whether Windows refuses to let this process follow a symlink.
+    .DESCRIPTION
+        sshd runs with RedirectionGuard, which its child processes inherit, mosh
+        sessions and psmux servers started from them included. Following a
+        symlink created without administrator rights then fails with
+        ERROR_UNTRUSTED_MOUNT_POINT (448). The link is opened to find out because
+        SSH_CONNECTION is not set in every psmux pane.
+    .PARAMETER Path
+        Full path of the symlink to try.
+    .OUTPUTS
+        System.Boolean.
+    #>
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    try {
+        [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite, Delete').Dispose()
+        $false
+    } catch {
+        ($_.Exception.GetBaseException().HResult -band 0xFFFF) -eq 448
+    }
+}
+
 function Expand-WinGetLinksPath {
     <#
     .SYNOPSIS
-        Returns PATH with the real folders of WinGet's portable packages listed
-        ahead of WinGet's Links folder.
+        Returns PATH, with the real folders of WinGet's portable packages listed
+        ahead of WinGet's Links folder when its symlinks cannot be followed.
     .DESCRIPTION
-        sshd runs with RedirectionGuard, which its child processes inherit, mosh
-        sessions included. Windows then refuses to follow symlinks created
-        without administrator rights, so every executable in WinGet's Links
-        folder fails to start with "untrusted mount point". Reading where a link
-        points is still allowed, so the target folders are put on PATH instead.
+        Where Test-SymlinkBlocked holds, no executable in the Links folder
+        starts. Reading where a link points is still allowed, so the target
+        folders are put on PATH instead.
     .OUTPUTS
-        System.String. The new PATH value; unchanged when Links is not on PATH.
+        System.String. The PATH value to use.
     #>
-    $links   = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'
+    $links = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'
+    $files = @(Get-ChildItem -LiteralPath $links -Filter '*.exe' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Target })
+    if (-not $files -or -not (Test-SymlinkBlocked $files[0].FullName)) { return $env:PATH }
+
     $entries = $env:PATH -split ';'
-    $targets = Get-ChildItem -LiteralPath $links -Filter '*.exe' -ErrorAction SilentlyContinue |
-        ForEach-Object { $_.Target } |
-        Where-Object { $_ } |
-        Split-Path |
-        Select-Object -Unique |
+    $targets = $files.Target | Split-Path | Select-Object -Unique |
         Where-Object { $_ -notin $entries }
 
     $expanded = foreach ($entry in $entries) {
@@ -93,9 +119,7 @@ function Expand-WinGetLinksPath {
     $expanded -join ';'
 }
 
-if ($global:_OS -eq 'windows' -and $env:SSH_CONNECTION) {
-    $env:PATH = Expand-WinGetLinksPath
-}
+if ($global:_OS -eq 'windows') { $env:PATH = Expand-WinGetLinksPath }
 
 # psmux
 # The PowerShell counterpart of the tmux block in .zshrc: docker-style random
