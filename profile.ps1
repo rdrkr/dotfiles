@@ -63,6 +63,40 @@ foreach ($p in $pathDirs) {
     }
 }
 
+function Expand-WinGetLinksPath {
+    <#
+    .SYNOPSIS
+        Returns PATH with the real folders of WinGet's portable packages listed
+        ahead of WinGet's Links folder.
+    .DESCRIPTION
+        sshd runs with RedirectionGuard, which its child processes inherit, mosh
+        sessions included. Windows then refuses to follow symlinks created
+        without administrator rights, so every executable in WinGet's Links
+        folder fails to start with "untrusted mount point". Reading where a link
+        points is still allowed, so the target folders are put on PATH instead.
+    .OUTPUTS
+        System.String. The new PATH value; unchanged when Links is not on PATH.
+    #>
+    $links   = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'
+    $entries = $env:PATH -split ';'
+    $targets = Get-ChildItem -LiteralPath $links -Filter '*.exe' -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.Target } |
+        Where-Object { $_ } |
+        Split-Path |
+        Select-Object -Unique |
+        Where-Object { $_ -notin $entries }
+
+    $expanded = foreach ($entry in $entries) {
+        if ($entry.TrimEnd('\') -eq $links) { $targets }
+        $entry
+    }
+    $expanded -join ';'
+}
+
+if ($global:_OS -eq 'windows' -and $env:SSH_CONNECTION) {
+    $env:PATH = Expand-WinGetLinksPath
+}
+
 # psmux
 # The PowerShell counterpart of the tmux block in .zshrc: docker-style random
 # session names, auto-attach to a detached session on a new terminal, and the
