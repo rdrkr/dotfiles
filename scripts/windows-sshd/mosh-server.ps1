@@ -24,6 +24,10 @@
     mosh-server new -s -c 256 -l LANG=en_US.UTF-8
 #>
 
+# Set by the POSIX wrapper for this script's own arguments. Left set, every shell
+# in the session passes /c/... paths to git and node unconverted, and they fail.
+Remove-Item Env:MSYS2_ARG_CONV_EXCL -ErrorAction SilentlyContinue
+
 $moshServer = 'C:\msys64\usr\bin\mosh-server.exe'
 $bash = 'C:\msys64\usr\bin\bash.exe'
 if (-not (Test-Path -LiteralPath $moshServer)) {
