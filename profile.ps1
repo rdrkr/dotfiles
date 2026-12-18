@@ -3,6 +3,9 @@
 # initialization
 $env:XDG_CONFIG_HOME = "$env:USERPROFILE\.config"
 
+# Claude Code limits itself to 256 colors inside tmux/psmux unless told otherwise
+$env:CLAUDE_CODE_TMUX_TRUECOLOR = "1"
+
 # platform detection
 if ($null -ne $IsWindows -and $IsWindows) {
     $global:_OS = "windows"
