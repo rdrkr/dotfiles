@@ -87,6 +87,8 @@ function Test-SymlinkBlocked {
         [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite, Delete').Dispose()
         $false
     } catch {
+        # keep the expected failure out of the user's $Error
+        $global:Error.RemoveAt(0)
         ($_.Exception.GetBaseException().HResult -band 0xFFFF) -eq 448
     }
 }
@@ -671,11 +673,11 @@ function Repair-ScoopLink {
         [string]$Root = $(if ($env:SCOOP) { $env:SCOOP } else { Join-Path $env:USERPROFILE 'scoop' })
     )
 
+    if (-not (Test-UaElevated)) { return }
+
     # any path below a link will do for the test; it need not exist
     $blocked = @(Get-ScoopJunction -Root $Root |
         Where-Object { Test-SymlinkBlocked (Join-Path $_.FullName 'x') })
-    if (-not $blocked -or -not (Test-UaElevated)) { return }
-
     foreach ($link in $blocked) {
         $path   = $link.FullName
         $target = [string]$link.Target
