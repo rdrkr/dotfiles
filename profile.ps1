@@ -613,17 +613,57 @@ function Test-UaElevated {
     ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Get-ScoopJunction {
+    <#
+    .SYNOPSIS
+        Lists the junctions of the installed Scoop apps.
+    .DESCRIPTION
+        Each app's "current" link, and the folders of the version it points to
+        that Scoop keeps in its persist folder (listed in the app's manifest).
+    .PARAMETER Root
+        The Scoop folder.
+    .OUTPUTS
+        System.IO.DirectoryInfo. The junctions.
+    #>
+    param(
+        [Parameter(Mandatory)]
+        [string]$Root
+    )
+
+    $paths = foreach ($app in Get-ChildItem -LiteralPath (Join-Path $Root 'apps') -Directory -ErrorAction SilentlyContinue) {
+        $current = Join-Path $app.FullName 'current'
+        $current
+        if (-not (Test-Path -LiteralPath (Join-Path $Root "persist\$($app.Name)"))) { continue }
+
+        # read through the link's target: the link itself may be blocked
+        $version = [string](Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue).Target
+        if (-not $version) { continue }
+        $manifest = 'scoop-manifest.json', 'manifest.json' |
+            ForEach-Object { Join-Path $version $_ } |
+            Where-Object { Test-Path -LiteralPath $_ } |
+            Select-Object -First 1
+        if (-not $manifest) { continue }
+        # an entry is a path, or a [path in the app, path in persist] pair
+        (Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).persist |
+            Where-Object { $_ } |
+            ForEach-Object { Join-Path $version @($_)[0] }
+    }
+    $paths |
+        ForEach-Object { Get-Item -LiteralPath $_ -Force -ErrorAction SilentlyContinue } |
+        Where-Object { $_.LinkType -eq 'Junction' }
+}
+
 function Repair-ScoopLink {
     <#
     .SYNOPSIS
-        Recreates the Scoop "current" links this process is not allowed to follow.
+        Recreates the Scoop links this process is not allowed to follow.
     .DESCRIPTION
         A scoop update run without administrator rights leaves links that fail
-        over ssh and mosh (see Test-SymlinkBlocked), and with them the app's
-        shims. Links created by an elevated process are trusted, and shells
-        started by sshd are elevated here, so recreating the link repairs it for
-        every shell. Only the link is deleted, never the folder it points to.
-        Does nothing in a shell that is not elevated.
+        over ssh and mosh (see Test-SymlinkBlocked), and with them the apps.
+        Links created by an elevated process are trusted, and shells started by
+        sshd are elevated here, so recreating a link repairs it for every shell.
+        Only the link is deleted, never the folder it points to. Does nothing in
+        a shell that is not elevated.
     .PARAMETER Root
         The Scoop folder.
     #>
@@ -631,8 +671,9 @@ function Repair-ScoopLink {
         [string]$Root = $(if ($env:SCOOP) { $env:SCOOP } else { Join-Path $env:USERPROFILE 'scoop' })
     )
 
-    $blocked = @(Get-ChildItem -Path (Join-Path $Root 'apps\*\current') -Force -Directory -ErrorAction SilentlyContinue |
-        Where-Object { $_.LinkType -eq 'Junction' -and (Test-SymlinkBlocked (Join-Path $_.FullName 'manifest.json')) })
+    # any path below a link will do for the test; it need not exist
+    $blocked = @(Get-ScoopJunction -Root $Root |
+        Where-Object { Test-SymlinkBlocked (Join-Path $_.FullName 'x') })
     if (-not $blocked -or -not (Test-UaElevated)) { return }
 
     foreach ($link in $blocked) {
