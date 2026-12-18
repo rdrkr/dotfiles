@@ -256,45 +256,18 @@ function format_usage_str(util, resets_at, is_weekly, acc_prefix, acc_color, con
 
     let reset_time_display = '';
     if (reset_flag === 1 && resets_at && resets_at !== 'null' && resets_at.trim() !== '') {
-      let time_format = '0';
-      try {
-        // Cross-platform 24h detection: check Intl locale format
-        if (process.platform === 'darwin') {
-          time_format = execSync('defaults read -g AppleICUForce24HourTime 2>/dev/null').toString().trim();
-        } else {
-          // On Linux/Windows, detect from locale's time format
-          const sample = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions();
-          time_format = sample.hour12 === false ? '1' : '0';
-        }
-      } catch (e) { }
-
       let dateObj = new Date(resets_at.trim());
       if (!isNaN(dateObj.getTime())) {
-        let is24 = time_format === '1';
-
         let reset_time = '';
         const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
         const pad = n => n.toString().padStart(2, '0');
-        const h24 = dateObj.getHours();
-        const m = pad(dateObj.getMinutes());
-        const h12 = h24 % 12 || 12;
-        const ampm = h24 >= 12 ? 'PM' : 'AM';
+        const clock = `${pad(dateObj.getHours())}:${pad(dateObj.getMinutes())}`;
 
         if (is_monthly) {
           const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
           reset_time = `${monthNames[dateObj.getMonth()]} ${dateObj.getDate()}`;
-        } else if (is_weekly) {
-          if (is24) {
-            reset_time = `${dayNames[dateObj.getDay()]} ${pad(h24)}:${m}`;
-          } else {
-            reset_time = `${dayNames[dateObj.getDay()]} ${pad(h12)}:${m} ${ampm}`;
-          }
         } else {
-          if (is24) {
-            reset_time = `${pad(h24)}:${m}`;
-          } else {
-            reset_time = `${pad(h12)}:${m} ${ampm}`;
-          }
+          reset_time = is_weekly ? `${dayNames[dateObj.getDay()]} ${clock}` : clock;
         }
 
         reset_time_display = `→ ${reset_time}`;

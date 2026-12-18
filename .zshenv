@@ -11,3 +11,6 @@ skip_global_compinit=1
 # ~/.zshrc, and tmux.conf builds every plugin path from this variable - left
 # unset, the tmux server loads no plugins or theme.
 export XDG_CONFIG_HOME="${HOME}/.config"
+
+# Claude Code limits itself to 256 colors inside tmux unless told otherwise
+export CLAUDE_CODE_TMUX_TRUECOLOR=1
