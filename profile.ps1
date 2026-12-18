@@ -613,6 +613,45 @@ function Test-UaElevated {
     ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Repair-ScoopLink {
+    <#
+    .SYNOPSIS
+        Recreates the Scoop "current" links this process is not allowed to follow.
+    .DESCRIPTION
+        A scoop update run without administrator rights leaves links that fail
+        over ssh and mosh (see Test-SymlinkBlocked), and with them the app's
+        shims. Links created by an elevated process are trusted, and shells
+        started by sshd are elevated here, so recreating the link repairs it for
+        every shell. Only the link is deleted, never the folder it points to.
+        Does nothing in a shell that is not elevated.
+    .PARAMETER Root
+        The Scoop folder.
+    #>
+    param(
+        [string]$Root = $(if ($env:SCOOP) { $env:SCOOP } else { Join-Path $env:USERPROFILE 'scoop' })
+    )
+
+    $blocked = @(Get-ChildItem -Path (Join-Path $Root 'apps\*\current') -Force -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.LinkType -eq 'Junction' -and (Test-SymlinkBlocked (Join-Path $_.FullName 'manifest.json')) })
+    if (-not $blocked -or -not (Test-UaElevated)) { return }
+
+    foreach ($link in $blocked) {
+        $path   = $link.FullName
+        $target = [string]$link.Target
+        try {
+            # scoop marks the link read-only, which blocks deleting it
+            & attrib.exe -R $path /L
+            [IO.Directory]::Delete($path, $false)
+            $null = New-Item -ItemType Junction -Path $path -Target $target -ErrorAction Stop
+            & attrib.exe +R $path /L
+        } catch {
+            Write-Warning "could not repair ${path} -> ${target}: $($_.Exception.Message)"
+        }
+    }
+}
+
+if ($global:_OS -eq 'windows') { Repair-ScoopLink }
+
 function Test-UaRemoteSession {
     <#
     .SYNOPSIS
