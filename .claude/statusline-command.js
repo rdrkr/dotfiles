@@ -152,16 +152,16 @@ const YELLOW = fg('d8a657');
 const GREEN = fg('a9b665');
 const BLUE = fg('7daea3');
 const PURPLE = fg('d3869b');
-const GRAY = fg('928374');
+const FOREGROUND = fg('d4be98');
 const RESET = '\x1b[0m';
 
 /** Usage colors as [highest percentage, color], ascending; keyed by COLORFUL_USAGE. */
 const USAGE_COLORS = {
-  0: [[60, GRAY], [80, ORANGE], [Infinity, RED]],
+  0: [[60, FOREGROUND], [80, ORANGE], [Infinity, RED]],
   1: [[30, GREEN], [60, YELLOW], [80, ORANGE], [Infinity, RED]]
 };
 
-const separator = `${GRAY} │ ${RESET}`;
+const separator = `${FOREGROUND} │ ${RESET}`;
 
 const seqPath = join(process.env.HOME, '.claude-switch-backup/sequence.json');
 let sequenceData = null;
@@ -203,7 +203,7 @@ if (show_dir === 1 && current_dir) {
 let model_text = '';
 if (show_model === 1 && model_name) {
   model_text = `${PURPLE}${model_name}${RESET}`;
-  if (effort_level) model_text += `${GRAY} | ${RESET}${ORANGE}${effort_level}${RESET}`;
+  if (effort_level) model_text += `${FOREGROUND} | ${RESET}${ORANGE}${effort_level}${RESET}`;
 }
 
 let branch_text = '';
@@ -232,7 +232,7 @@ function format_usage_str(util, resets_at, is_weekly, acc_prefix, acc_color, con
 
   let prefix_part = '';
   if (acc_prefix) {
-    prefix_part = `${GRAY}${connector || '⎿'} ${RESET}${acc_color}${acc_prefix}${RESET} `;
+    prefix_part = `${FOREGROUND}${connector || '⎿'} ${RESET}${acc_color}${acc_prefix}${RESET} `;
   }
 
   if (util !== null && util !== undefined && util !== 'ERROR' && /^\d+$/.test(util.trim())) {
