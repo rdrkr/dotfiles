@@ -128,12 +128,14 @@ if (dirMatch) {
 
 let model_name = '';
 let effort_level = '';
+let workspace_dir = '';
 try {
   const parsed = JSON.parse(inputStr);
   if (parsed && parsed.model && parsed.model.display_name) {
     model_name = parsed.model.display_name;
   }
   effort_level = parsed?.effort?.level ?? '';
+  workspace_dir = parsed?.workspace?.current_dir ?? '';
 } catch (e) {
   // Not valid JSON or field missing
 }
@@ -209,8 +211,7 @@ if (show_model === 1 && model_name) {
 let branch_text = '';
 if (show_branch === 1) {
   try {
-    execSync('git rev-parse --git-dir', { stdio: 'ignore' });
-    const branch = execSync('git branch --show-current 2>/dev/null').toString().trim();
+    const branch = execSync('git branch --show-current', { cwd: workspace_dir || undefined, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
     if (branch) {
       branch_text = `${GREEN}⎇ ${branch}${RESET}`;
     }
