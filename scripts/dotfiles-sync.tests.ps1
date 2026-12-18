@@ -595,6 +595,29 @@ try {
     $line = "refs/heads/main $sha refs/heads/main $('0' * 40)"
     $out = $line | & pwsh -NoProfile -NonInteractive -File $script:Ps1 -C $script:RepoB check-push origin 2>&1 | Out-String
     Assert-That ($LASTEXITCODE -eq 1 -and $out -match 'push refused') 'check-push refuses a foreign identity' $out
+
+    $repoPosix = $script:RepoB -replace '\\', '/'
+    # the pipe is inside bash because PowerShell would end the line with CRLF, unlike git
+    $bashCheck = 'printf "%s\n" "$1" | bash "$2" -C "$3" check-push origin'
+    $implementations = @(
+        @{ Name = 'PowerShell'; Run = { $args[0] | & pwsh -NoProfile -NonInteractive -File $script:Ps1 -C $script:RepoB check-push origin 2>&1 | Out-String } }
+        @{ Name = 'bash'; Run = { & $script:Bash -c $bashCheck _ $args[0] $script:Sh $repoPosix 2>&1 | Out-String } }
+    )
+    $emailPattern = [string](Invoke-TestGit $script:RepoB config --get dotfiles-sync.email)
+    foreach ($impl in $implementations) {
+        $null = Invoke-TestGit $script:RepoB config dotfiles-sync.email '('
+        $out = & $impl.Run $line
+        Assert-That ($LASTEXITCODE -eq 1 -and $out -match 'valid pattern') "$($impl.Name) check-push refuses when the email pattern is invalid" $out
+        $null = Invoke-TestGit $script:RepoB config dotfiles-sync.email $emailPattern
+    }
+    # with path conversion off, Git Bash hands git a /c/... repo path it cannot open
+    try {
+        $env:MSYS2_ARG_CONV_EXCL = '*'
+        $out = & $implementations[1].Run $line
+        Assert-That ($LASTEXITCODE -eq 1 -and $out -match 'cannot read dotfiles-sync.email') 'bash check-push refuses when git cannot read the repo' $out
+    }
+    finally { Remove-Item Env:MSYS2_ARG_CONV_EXCL -ErrorAction SilentlyContinue }
+
     $hook = Get-Content (Join-Path $script:RepoB '.git\hooks\pre-push') -Raw
     Assert-That ($hook -match 'pwsh .*dotfiles-sync\.ps1.*check-push') 'setup installed the PowerShell pre-push hook' $hook
 }

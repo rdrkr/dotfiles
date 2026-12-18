@@ -802,7 +802,8 @@ function Invoke-Setup {
 <#
 .SYNOPSIS
     pre-push hook body: refuses the push when a new commit's author or
-    committer email does not match dotfiles-sync.email. Reads git's
+    committer email does not match dotfiles-sync.email, or when that cannot be
+    checked. Reads git's
     "<local ref> <local sha> <remote ref> <remote sha>" lines from stdin.
 .PARAMETER Arguments
     Remote name and URL (from git).
@@ -812,7 +813,9 @@ function Invoke-Setup {
 function Invoke-CheckPush {
     param([string[]]$Arguments)
     $remote = if ($Arguments.Count -gt 0) { $Arguments[0] } else { '' }
-    $pattern = Get-SyncConfig email
+    # git config exits 1 for an unset key; anything higher means it did not run properly
+    $pattern = [string](Invoke-Git -GitArgs @('config', '--get', 'dotfiles-sync.email') -AllowFail)
+    if ($LASTEXITCODE -gt 1) { Stop-Sync "push refused - cannot read dotfiles-sync.email (git exit $LASTEXITCODE)" }
     if (-not $pattern) { return 0 }
     $zero = '0' * 40
     $bad = [Collections.Generic.List[string]]::new()

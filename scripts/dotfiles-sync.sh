@@ -708,13 +708,15 @@ EOF
 
 ##
 # pre-push hook body: refuses the push when a new commit's author or committer
-# email does not match dotfiles-sync.email.
+# email does not match dotfiles-sync.email, or when that cannot be checked.
 # @param $1 remote name (from git)
 # stdin: "<local ref> <local sha> <remote ref> <remote sha>" lines (from git)
 ##
 cmd_check_push() {
-  local remote="${1:-}" pattern local_sha remote_sha zero bad=''
-  pattern="$(cfg email)"
+  local remote="${1:-}" pattern local_sha remote_sha zero emails bad='' rc=0
+  # git config exits 1 for an unset key; anything higher means it did not run properly
+  pattern="$(g config --get dotfiles-sync.email)" || rc=$?
+  [ "$rc" -le 1 ] || die "push refused - cannot read dotfiles-sync.email (git exit $rc)"
   [ -n "$pattern" ] || exit 0
   zero='0000000000000000000000000000000000000000'
   while read -r _ local_sha _ remote_sha; do
@@ -727,8 +729,14 @@ cmd_check_push() {
     fi
     local c
     for c in $range; do
-      g log -1 --format='%ae%n%ce' "$c" | grep -qvE "$pattern" \
-        && bad="${bad}$(g log -1 --format='  %h %ae / %ce  %s' "$c")"$'\n'
+      emails="$(g log -1 --format='%ae%n%ce' "$c")" || die "push refused - cannot read commit $c"
+      rc=0
+      grep -qvE "$pattern" <<<"$emails" || rc=$?
+      case "$rc" in
+        0) bad="${bad}$(g log -1 --format='  %h %ae / %ce  %s' "$c")"$'\n' ;;
+        1) ;;
+        *) die "push refused - dotfiles-sync.email is not a valid pattern: $pattern" ;;
+      esac
     done
   done
   if [ -n "$bad" ]; then
