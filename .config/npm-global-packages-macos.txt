@@ -6,6 +6,7 @@ fastify
 homebridge-androidtv-ultimate
 homebridge-config-ui-x
 homebridge-dreo
+homebridge-samsung-local
 homebridge-shortcuts-buttons
 homebridge-smartthings-oauth
 homebridge
