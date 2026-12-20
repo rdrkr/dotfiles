@@ -326,10 +326,14 @@ function _tmux_attach_local() {
 ## a program), and when REX_NO_STATUSBAR is set. Trade-off: Rex doesn't record
 ## programs' resume commands (OSC 7577) in these panes, so Claude sessions
 ## started there don't come back after a Rex restart.
+##
+## The client runs under rex-leader.pl so that Rex's tab icon follows the
+## program inside tmux instead of showing tmux's own.
 if [[ "$TERM_PROGRAM" == "rex" && "$_OS" == "macos" && -n "$REX_BLOCK" && -o interactive &&
       -z "$ZSH_EXECUTION_STRING" && -z "$TMUX" && -z "$REX_NO_STATUSBAR" ]] &&
    command -v tmux &>/dev/null; then
-  exec =tmux -L "rex-${REX_BLOCK#block:}" -f "${HOME}/.config/tmux/rex.conf" new-session -s rex
+  exec /usr/bin/perl "${HOME}/.config/tmux/scripts/rex-leader.pl" \
+    =tmux "rex-${REX_BLOCK#block:}" "${HOME}/.config/tmux/rex.conf"
 fi
 
 ## auto-start tmux when opening a new terminal (Ghostty, SSH, or Windows
