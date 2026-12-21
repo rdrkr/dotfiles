@@ -205,7 +205,6 @@ rex.action{
     if not target then
       -- New Window shows the current session, and New Session replaces the
       -- session in the focused window, so it takes both.
-      rex.client.queue("client.window.new")
       rex.client.queue("session.new")
       return
     end
