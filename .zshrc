@@ -176,6 +176,10 @@ function chpwd() {
   # update tmux status line
   [[ -n "$TMUX" ]] && tmux refresh-client -S
 
+  # have rex-leader.pl follow to the new CWD
+  [[ -n "$REX_TMUX_LEADER" && "${${TMUX%%,*}:t}" == "rex-${REX_BLOCK#block:}" ]] &&
+    kill -USR1 "$REX_TMUX_LEADER" 2>/dev/null
+
   # tell Ghostty (and other OSC-7-aware terminals) the new CWD
   if [[ -n "$TMUX" ]]; then
     # Pass OSC 7 through tmux using passthrough sequence \ePtmux;\e\e]7;file://%s%s\a\e\\
