@@ -15,15 +15,6 @@
         {
             "command":
             {
-                "action": "newWindow",
-                "profile": "{0bc1d5d8-b69e-531c-9d55-7588894835da}"
-            },
-            "id": "User.newWindow.5DEADB42",
-            "name": "Open Ubuntu-26.04 in new window"
-        },
-        {
-            "command":
-            {
                 "action": "sendInput",
                 "input": "\u0001n"
             },
@@ -34,10 +25,10 @@
             "command":
             {
                 "action": "newWindow",
-                "profile": "Ubuntu-24.04"
+                "profile": "{0bc1d5d8-b69e-531c-9d55-7588894835da}"
             },
-            "id": "User.newWindow.5DEADB43",
-            "name": "Open Ubuntu-24.04 in new window"
+            "id": "User.newWindow.5DEADB42",
+            "name": "Open Ubuntu-26.04 in new window"
         },
         {
             "command":
@@ -47,6 +38,15 @@
             },
             "id": "User.newTab.B1939205",
             "name": "Open Nushell in new tab"
+        },
+        {
+            "command":
+            {
+                "action": "newWindow",
+                "profile": "Ubuntu-24.04"
+            },
+            "id": "User.newWindow.5DEADB43",
+            "name": "Open Ubuntu-24.04 in new window"
         },
         {
             "command":
@@ -69,19 +69,19 @@
         {
             "command":
             {
+                "action": "newWindow",
+                "profile": "{0bc1d5d8-b69e-531c-9d55-7588894835da}"
+            },
+            "id": "User.newWindow.2950570F"
+        },
+        {
+            "command":
+            {
                 "action": "newTab",
                 "profile": "PowerShell"
             },
             "id": "User.newTab.B1939203",
             "name": "Open PowerShell in new tab"
-        },
-        {
-            "command":
-            {
-                "action": "newWindow",
-                "profile": "{0bc1d5d8-b69e-531c-9d55-7588894835da}"
-            },
-            "id": "User.newWindow.2950570F"
         },
         {
             "command":
@@ -163,12 +163,12 @@
     "keybindings":
     [
         {
-            "id": "Terminal.PasteFromClipboard",
-            "keys": "ctrl+v"
-        },
-        {
             "id": "Terminal.FindText",
             "keys": "ctrl+shift+f"
+        },
+        {
+            "id": "Terminal.PasteFromClipboard",
+            "keys": "ctrl+v"
         },
         {
             "id": "Terminal.CopyToClipboard",
@@ -179,16 +179,16 @@
             "keys": "ctrl+w"
         },
         {
-            "id": "Terminal.CopyToClipboard",
-            "keys": "ctrl+c"
+            "id": "Terminal.OpenNewTab",
+            "keys": "ctrl+t"
         },
         {
             "id": "User.muxPreviousWindow",
             "keys": "ctrl+shift+tab"
         },
         {
-            "id": "Terminal.OpenNewTab",
-            "keys": "ctrl+t"
+            "id": "Terminal.CopyToClipboard",
+            "keys": "ctrl+c"
         },
         {
             "id": "Terminal.ClearBuffer",
@@ -233,7 +233,7 @@
             "bellStyle": "none",
             "colorScheme": "Gruvbox",
             "cursorShape": "filledBox",
-            "elevate": false,
+            "elevate": true,
             "experimental.retroTerminalEffect": false,
             "font":
             {
