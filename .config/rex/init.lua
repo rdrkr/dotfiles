@@ -131,33 +131,15 @@ local attach_script = os.getenv("HOME") .. "/scripts/rex-attach-window.lua"
 --- Sessions whose window cmd+w closed, as session_id -> true.
 local detached = {}
 
---- Lists the sessions a client is attached to, as session_id -> true.
---- @param client_id string|nil the client
---- @return table<string, boolean>
-local function attached_sessions(client_id)
-  local set = {}
-  local list = rex.call("client.list") or {}
-  for _, client in ipairs(list.clients or {}) do
-    if client.client_id == client_id then
-      for _, id in ipairs(client.session_ids or {}) do set[id] = true end
-    end
-  end
-  return set
-end
-
 --- Reports whether a session isn't shown in any window (see above) and
 --- still has panes to show.
 --- @param session_id string the session to check
---- @param keep_attached boolean whether the calling app was already attached
 --- @return boolean
-local function is_detached(session_id, keep_attached)
+local function is_detached(session_id)
   -- session.view only answers for an attached session; attaching returns
-  -- the same view. An action's calls act as the app, so detaching a session
-  -- the app shows would release its panes and make it look detached.
+  -- the same view. Never detach here: an action's calls act as the app, so
+  -- that would release the panes of a session it shows in another window.
   local attached = rex.call("session.attach", { session_id = session_id })
-  if not keep_attached then
-    rex.call("session.detach", { session_id = session_id })
-  end
   local view = attached and attached.view
   if not view then return false end
   local panes = 0
@@ -212,10 +194,9 @@ rex.action{
   category = "Window",
   --- @param ctx table the action context; ctx.session_id is the current window's
   run = function(ctx)
-    local attached = attached_sessions(ctx.client_id)
     local target
     for _, id in ipairs(session_ids()) do
-      if id ~= ctx.session_id and is_detached(id, attached[id]) then
+      if id ~= ctx.session_id and is_detached(id) then
         target = id
         break
       end
