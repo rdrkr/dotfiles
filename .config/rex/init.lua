@@ -185,7 +185,8 @@ local function app_client(caller)
 end
 
 --- cmd+n: a new window on the first session no window shows, else a new
---- session in a new window (Rex's own cmd+n).
+--- session in a new window. A shortcut recorded for cmd+n in Rex's settings
+--- takes precedence over this binding.
 rex.action{
   name = "window_attach_or_new",
   title = "New Window (Attach to Detached Session)",
@@ -202,6 +203,9 @@ rex.action{
       end
     end
     if not target then
+      -- New Window shows the current session, and New Session replaces the
+      -- session in the focused window, so it takes both.
+      rex.client.queue("client.window.new")
       rex.client.queue("session.new")
       return
     end
