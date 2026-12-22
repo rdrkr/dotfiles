@@ -7,5 +7,10 @@ export PATH=/opt/homebrew/opt/node@24/bin:/opt/homebrew/bin:/usr/local/bin:/usr/
 export UIX_STORAGE_PATH="${HOME}/.homebridge"
 export HOMEBRIDGE_CONFIG_UI_TERMINAL=1
 cd "$UIX_STORAGE_PATH" || exit 1
+
+# The webcam relay runs here because only this app's children have the camera grant.
+relay_config="${HOME}/dotfiles/scripts/homebridge/mediamtx.yml"
+(while true; do mediamtx "$relay_config"; sleep 5; done) &
+
 exec node /opt/homebrew/lib/node_modules/homebridge-config-ui-x/dist/bin/hb-service.js \
   run -I -U "$UIX_STORAGE_PATH"
