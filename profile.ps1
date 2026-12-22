@@ -730,6 +730,25 @@ function ua-setup {
     if ($Unregister) { & $script -Unregister } else { & $script -Register }
 }
 
+if ($global:_OS -eq 'windows') {
+    function winget {
+        <#
+        .SYNOPSIS
+            Runs winget; from an elevated shell, upgrades run without elevation.
+        .DESCRIPTION
+            winget refuses to upgrade user-scope packages from an elevated shell. See
+            scripts/winget-unelevated.ps1. Everything but `upgrade` goes to winget unchanged.
+        .EXAMPLE
+            winget upgrade --all
+        #>
+        if ($args.Count -gt 1 -and $args[0] -in 'upgrade', 'update' -and (Test-UaElevated)) {
+            & "$env:USERPROFILE\dotfiles\scripts\winget-unelevated.ps1" -WingetArgs $args
+        } else {
+            winget.exe @args
+        }
+    }
+}
+
 # update all: run the per-OS task list with the task runner's own tsx (installing its
 # dependencies on first use); options such as --verbose or --help are passed through.
 # winget installers elevate through UAC, whose dialog only appears on the desktop: in a remote

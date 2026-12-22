@@ -18,7 +18,7 @@ groups:
           [
             -NoProfile,
             -Command,
-            "winget upgrade --all --include-unknown --accept-package-agreements --accept-source-agreements",
+            "& ~/dotfiles/scripts/winget-unelevated.ps1 -WingetArgs upgrade, '--all', '--include-unknown', '--accept-package-agreements', '--accept-source-agreements'; exit $LASTEXITCODE",
           ]
         verbose: true
 
