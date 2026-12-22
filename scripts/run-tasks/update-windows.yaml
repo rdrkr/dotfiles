@@ -54,6 +54,13 @@ groups:
         command: powershell
         args: [-NoProfile, -Command, "pipx upgrade-all"]
 
+  - title: Updating uv tools
+    stage: 1
+    tasks:
+      - title: Upgrading uv tools
+        command: uv
+        args: [tool, upgrade, --all]
+
   - title: Updating bun
     stage: 1
     tasks:
@@ -68,12 +75,37 @@ groups:
       - title: Syncing LazyVim
         command: powershell
         args: [-NoProfile, -Command, "nvim --headless '+Lazy! sync' +qa"]
+      # MasonUpdateAll is asynchronous: quit on its completion event, or fail after 10 minutes.
+      # It also completes when a package fails to install, without saying so: print those
       - title: Updating Mason
-        command: powershell
-        args: [-NoProfile, -Command, "nvim --headless +MasonUpdateAll +qa"]
+        command: nvim
+        args:
+          [
+            --headless,
+            -c,
+            "autocmd User MasonUpdateAllCompleted quitall",
+            -c,
+            "call timer_start(600000, {-> execute('cquit 1')})",
+            -c,
+            "lua require('mason-registry'):on('package:install:failed', function(pkg, err) io.stderr:write(('could not update %s: %s\\n'):format(pkg.name, vim.trim(tostring(err)):match('[^\\n]*$'))) end)",
+            -c,
+            MasonUpdateAll,
+          ]
+      # Windows cannot delete a parser that is in use, so nvim-treesitter leaves it behind renamed
+      # (markdown.so<number>), and some of those names are later taken for languages of their own.
+      # :TSUpdate is asynchronous on nvim-treesitter's main branch: wait for the update task
       - title: Updating Treesitter
-        command: powershell
-        args: [-NoProfile, -Command, "nvim --headless +TSUpdate +qa"]
+        command: nvim
+        args:
+          [
+            --headless,
+            -c,
+            "lua for _, f in ipairs(vim.fn.glob(vim.fn.stdpath('data') .. '/site/parser/*.so?*', true, true)) do vim.uv.fs_unlink(f) end",
+            -c,
+            "lua local ok, done = pcall(function() return require('nvim-treesitter').update():wait(600000) end); if not (ok and done) then print(done); vim.cmd('cquit 1') end",
+            -c,
+            qa,
+          ]
 
   - title: Updating pre-commit
     stage: 1
