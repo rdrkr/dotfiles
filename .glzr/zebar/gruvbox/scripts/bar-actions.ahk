@@ -123,24 +123,23 @@ LayoutName(layout) {
 }
 
 /**
- * Activates a window with a keyboard layout.
+ * Switches the keyboard layout and returns to a window.
  *
- * Windows shares one layout between all windows by default, so setting it here,
- * while this script is in the foreground, carries over to the window. The message
- * covers the "different input method for each app window" setting; Windows rejects
- * it for elevated windows.
- * @param {Integer} hwnd - Window to switch.
+ * Windows shares one layout between all windows by default and takes it from the
+ * focused one, so it is set on a window of this script. Asking the target window
+ * itself fails when that is elevated, because this script is not.
+ * @param {Integer} hwnd - Window to return to, or 0.
  * @param {Integer} layout - Keyboard layout handle (HKL).
  */
 SwitchLayout(hwnd, layout, *) {
-	if !hwnd
-		return
+	focusHolder := Gui("+ToolWindow -Caption")
+	WinSetTransparent(0, focusHolder)
+	focusHolder.Show("w1 h1")
+	WinWaitActive(focusHolder, , 1)
 	DllCall("ActivateKeyboardLayout", "Ptr", layout, "UInt", 0)
-	try {
-		WinActivate(hwnd)
-		WinWaitActive(hwnd, , 1)
-		PostMessage(0x50, 0, layout, , hwnd)   ; WM_INPUTLANGCHANGEREQUEST
-	}
+	Sleep(200)   ; Windows needs a moment to share the layout
+	if hwnd
+		try WinActivate(hwnd)
 }
 
 /** Makes this process's popup menus follow the system's dark theme. */

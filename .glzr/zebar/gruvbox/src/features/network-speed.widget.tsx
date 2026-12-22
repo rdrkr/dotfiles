@@ -1,4 +1,6 @@
 import { FaSolidArrowDown, FaSolidArrowUp } from "solid-icons/fa";
+import { For } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { MenuBarItem } from "@components/menu-bar-item.component";
 import { runBarAction } from "@providers/bar-actions";
 import { useProviders } from "@providers/index";
@@ -24,6 +26,12 @@ function formatSpeed(bytesPerSec: number): string {
   return `${bytesPerSec.toFixed(0)} B/s`;
 }
 
+/** Speeds to show, in display order. */
+const SPEEDS = [
+  { key: "downloadSpeed", icon: FaSolidArrowDown },
+  { key: "uploadSpeed", icon: FaSolidArrowUp },
+] as const;
+
 /** Current download and upload speeds; opens the network settings. */
 export function NetworkSpeedWidget() {
   const providers = useProviders();
@@ -31,17 +39,18 @@ export function NetworkSpeedWidget() {
   return (
     <MenuBarItem
       label="Network speed"
-      class="gap-2"
+      class="gap-2 tabular-nums"
       onActivate={() => runBarAction("network")}
     >
-      <span class="flex items-center gap-1">
-        <FaSolidArrowDown class="w-3 h-3 text-gruvbox-mint" />
-        {formatSpeed(providers.system?.downloadSpeed ?? 0)}
-      </span>
-      <span class="flex items-center gap-1">
-        <FaSolidArrowUp class="w-3 h-3 text-gruvbox-peach" />
-        {formatSpeed(providers.system?.uploadSpeed ?? 0)}
-      </span>
+      <For each={SPEEDS}>
+        {({ key, icon }) => (
+          // The fixed width keeps the other items still when the speed changes.
+          <span class="flex w-[80px] items-center gap-1">
+            <Dynamic component={icon} class="w-3 h-3" />
+            {formatSpeed(providers.system?.[key] ?? 0)}
+          </span>
+        )}
+      </For>
     </MenuBarItem>
   );
 }

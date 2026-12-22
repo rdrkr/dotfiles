@@ -1,4 +1,4 @@
-import { JSX, ParentComponent } from "solid-js";
+import { ParentComponent } from "solid-js";
 import { ClassNameValue, twMerge } from "tailwind-merge";
 
 /** Properties of {@link MenuBarItem}. */
@@ -12,7 +12,7 @@ export type MenuBarItemProps = {
   /** Called on a right click. */
   onSecondaryActivate?: () => void;
   /** Called when the mouse wheel is turned over the item. */
-  onWheel?: JSX.EventHandler<HTMLButtonElement, WheelEvent>;
+  onWheel?: (event: WheelEvent) => void;
 };
 
 /**
@@ -35,10 +35,7 @@ export const MenuBarItem: ParentComponent<MenuBarItemProps> = (props) => (
       event.stopPropagation();
       props.onSecondaryActivate?.();
     }}
-    onWheel={(event) => {
-      const { onWheel } = props;
-      if (typeof onWheel === "function") onWheel(event);
-    }}
+    onWheel={(event) => props.onWheel?.(event)}
   >
     {props.children}
   </button>

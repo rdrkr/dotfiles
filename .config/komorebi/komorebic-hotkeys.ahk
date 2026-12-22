@@ -58,6 +58,19 @@ ReleaseStuckKeys(keys) {
 			SendInput("{Blind}{vkE8}{" key " up}")   ; vkE8: see ~LWin below
 }
 
+/**
+ * Timer that ends app switching: once Win is up, releases the Alt that AltTab holds.
+ *
+ * AltTab does that itself, but only if the keyboard hook sees Win go up, which it does
+ * not when Windows skips a hook that is slow under load.
+ */
+ReleaseSwitcherAlt() {
+	if GetKeyState("LWin")
+		return
+	SetTimer(, 0)
+	ReleaseStuckKeys(["LAlt"])
+}
+
 ; Whether komorebi tiling and its WM hotkeys are active. Enabled on every
 ; start/reload; flipped by ToggleKomorebi (like AeroSpace's `enable toggle`).
 global gKomorebiEnabled := true
@@ -268,6 +281,7 @@ Run('powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File
 
 ; App switching (Cmd+Tab -> Alt+Tab)
 LWin & Tab::AltTab
+LWin & Tab up:: SetTimer(ReleaseSwitcherAlt, 100)
 !Tab:: return
 +!Tab:: return
 
