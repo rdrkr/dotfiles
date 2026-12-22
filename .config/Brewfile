@@ -140,6 +140,8 @@ brew "markdownlint-cli2"
 brew "mas"
 # Java-based project management
 brew "maven"
+# Zero-dependency real-time media server and media proxy
+brew "mediamtx"
 # CLI for Mermaid library
 brew "mermaid-cli"
 # Polyglot runtime manager (asdf rust clone)
