@@ -1105,11 +1105,13 @@ backup() {
       # locally-linked directories (e.g. junctions/symlinks from dotfiles
       # setup). Real packages have a "version" field; file-linked entries
       # only have "resolved": "file:..." and no version.
+      # A prerelease keeps its version: by name alone, ua would replace it
+      # with the older stable release.
       npm list -g --depth=0 --json --silent 2>/dev/null \
         | node -e "
             const j = JSON.parse(require('fs').readFileSync(0,'utf8'));
             Object.entries(j.dependencies||{}).forEach(([n,v]) => {
-              if (n !== 'npm' && n !== 'corepack' && v.version) console.log(n);
+              if (n !== 'npm' && n !== 'corepack' && v.version) console.log(v.version.includes('-') ? n + '@' + v.version : n);
             });" >"$NPM_GLOBAL_FILE"
       print_success "Global npm packages backed up to $NPM_GLOBAL_FILE."
     else
