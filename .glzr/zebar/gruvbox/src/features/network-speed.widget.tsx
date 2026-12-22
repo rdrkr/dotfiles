@@ -44,8 +44,7 @@ export function NetworkSpeedWidget() {
     >
       <For each={SPEEDS}>
         {({ key, icon }) => (
-          // The fixed width keeps the other items still when the speed changes.
-          <span class="flex w-[80px] items-center gap-1">
+          <span class="flex items-center gap-1">
             <Dynamic component={icon} class="w-3 h-3" />
             {formatSpeed(providers.system?.[key] ?? 0)}
           </span>

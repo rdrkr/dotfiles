@@ -12,8 +12,13 @@ export const TRAY_MENU = {
   top: 44,
 } as const;
 
-/** localStorage key holding when the menu last closed, in epoch milliseconds. */
-export const TRAY_MENU_CLOSED_AT = "tray-menu-closed-at";
+/** Events exchanged between the bar and the menu, which is its own window. */
+export const TRAY_MENU_EVENTS = {
+  /** Sent by the bar to close the menu. */
+  close: "tray-menu:close",
+  /** Sent by the menu when it closes. */
+  closed: "tray-menu:closed",
+} as const;
 
 /** IDs of the Windows tray icons that have their own item in the bar. */
 const SYSTEM_ICON_IDS = {

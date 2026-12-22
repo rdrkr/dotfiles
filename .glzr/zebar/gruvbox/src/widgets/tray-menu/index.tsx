@@ -1,25 +1,27 @@
 /* @refresh reload */
 import "@/index.css";
+import { emit, listen } from "@tauri-apps/api/event";
 import { createSignal, For, onCleanup, onMount } from "solid-js";
 import { render } from "solid-js/web";
 import { createProvider, currentWidget, SystrayOutput } from "zebar";
 import {
   TRAY_MENU,
-  TRAY_MENU_CLOSED_AT,
+  TRAY_MENU_EVENTS,
   trayApps,
 } from "@components/tray-menu";
 
 render(() => <TrayMenu />, document.getElementById("root")!);
 
-/** Closes the menu and records when, so the bar can tell a dismissing click. */
-function closeMenu() {
-  localStorage.setItem(TRAY_MENU_CLOSED_AT, String(Date.now()));
-  void currentWidget().close();
+/** Closes the menu and tells the bar. */
+async function closeMenu() {
+  await emit(TRAY_MENU_EVENTS.closed);
+  await currentWidget().close();
 }
 
 /**
- * Grid of the apps in the system tray, named by their tooltips. Left and right clicks are passed on
- * to the app's own tray icon. Closes when it loses focus or on Escape.
+ * Grid of the apps in the system tray, named by their tooltips. Left and
+ * right clicks are passed on to the app's own tray icon. Closes when it loses
+ * focus, on Escape and when the bar asks for it.
  */
 function TrayMenu() {
   const [tray, setTray] = createSignal<SystrayOutput>();
@@ -34,13 +36,14 @@ function TrayMenu() {
     } catch (e) {
       console.error("[TrayMenu] click failed:", e);
     }
-    closeMenu();
+    await closeMenu();
   }
 
   onMount(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeMenu();
+      if (event.key === "Escape") void closeMenu();
     };
+    void listen(TRAY_MENU_EVENTS.close, closeMenu);
     window.addEventListener("blur", closeMenu);
     window.addEventListener("keydown", onKeyDown);
     onCleanup(() => {

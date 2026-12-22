@@ -4,6 +4,7 @@ import { render } from "solid-js/web";
 import { motion } from "solid-motionone";
 import { ProvidersProvider } from "@providers/index";
 import { Group } from "@components/group.component";
+import { ReorderableItems } from "@components/reorderable-items.component";
 import { MediaWidget } from "@features/media.widget";
 import { StartMenuWidget } from "@features/start-menu.widget";
 import { WeatherWidget } from "@features/weather.widget";
@@ -19,6 +20,19 @@ import { onMount } from "solid-js";
 import { WorkspacesGlazewmWidget } from "@/features/workspaces.glazewm.widget";
 import { FocusedWindowTitleGlazewmWidget } from "@/features/focused-window-title.glazewm.widget";
 motion;
+
+/** Items on the right of the bar by id, in their default order. */
+const STATUS_ITEMS = {
+  tray: TrayMenuButton,
+  network: NetworkSpeedWidget,
+  weather: WeatherWidget,
+  volume: VolumeWidget,
+  bluetooth: BluetoothWidget,
+  wifi: WifiWidget,
+  keyboard: KeyboardLayoutWidget,
+  battery: BatteryWidget,
+  clock: DateTimeWidget,
+};
 
 render(() => <App />, document.getElementById("root")!);
 
@@ -82,15 +96,7 @@ export function RightGroup() {
       }}
       class="justify-self-end justify-end gap-0 px-1"
     >
-      <TrayMenuButton />
-      <NetworkSpeedWidget />
-      <WeatherWidget />
-      <VolumeWidget />
-      <BluetoothWidget />
-      <WifiWidget />
-      <KeyboardLayoutWidget />
-      <BatteryWidget />
-      <DateTimeWidget />
+      <ReorderableItems items={STATUS_ITEMS} storageKey="status-item-order" />
     </Group>
   );
 }

@@ -37,7 +37,7 @@
           },
           {
             "program": "cmd",
-            "argsRegex": "^/d /c %LOCALAPPDATA%\\\\Programs\\\\AutoHotkey\\\\v2\\\\AutoHotkey64\\.exe bar-actions\\.ahk [a-z-]+$"
+            "argsRegex": "^/d /c %LOCALAPPDATA%\\\\Programs\\\\AutoHotkey\\\\v2\\\\AutoHotkey64\\.exe bar-actions\\.ahk ([a-z-]+|close \\d+)$"
           },
           {
             "program": "komorebic",

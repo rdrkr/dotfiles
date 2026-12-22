@@ -5,7 +5,10 @@
 /**
  * Opens the native Windows surface behind a menu bar item.
  *
- * Usage: bar-actions.ahk <action>, where <action> is a key of `ACTIONS`.
+ * Usage: bar-actions.ahk <action>, where <action> is a key of `ACTIONS`. Runs
+ * until the surface closes or loses focus, then prints its window handle.
+ *
+ * Usage: bar-actions.ahk close <handle> closes that window if it is still open.
  *
  * Shortcuts are sent from AutoHotkey rather than from the widget because
  * komorebic-hotkeys.ahk remaps most Win chords (Win+N becomes Ctrl+N, ...), and
@@ -28,10 +31,43 @@ ACTIONS := Map(
 )
 
 action := A_Args.Length ? A_Args[1] : ""
+if (action = "close" && A_Args.Length = 2) {
+	CloseSurface(Integer(A_Args[2]))
+	ExitApp(0)
+}
 if !ACTIONS.Has(action)
 	ExitApp(1)
 ACTIONS[action]()
+if (action != "language")   ; its menu has closed already
+	FileAppend(WaitForSurface(), "*")
 ExitApp(0)
+
+/**
+ * Waits for the opened surface to take focus and then to lose it again.
+ * @returns {Integer|String} Its window handle, or "" when nothing opened.
+ */
+WaitForSurface() {
+	deadline := A_TickCount + 5000
+	; No window at all has focus for a moment while a flyout opens.
+	while !(surface := WinExist("A")) || WinActive("ahk_exe zebar.exe") {
+		if (A_TickCount > deadline)
+			return ""
+		Sleep(20)
+	}
+	while WinActive(surface)
+		Sleep(20)
+	return surface
+}
+
+/**
+ * Closes a Settings window. Flyouts are left alone: they close by themselves when
+ * they lose focus, and their windows belong to the Windows shell.
+ * @param {Integer} hwnd - Window handle printed by an earlier run.
+ */
+CloseSurface(hwnd) {
+	if WinExist("ahk_id " hwnd " ahk_class ApplicationFrameWindow")
+		WinClose()
+}
 
 /**
  * Shows a menu of the installed keyboard layouts below the clicked bar and

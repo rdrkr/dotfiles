@@ -1,30 +1,28 @@
+import { emit, once } from "@tauri-apps/api/event";
 import { currentMonitor } from "@tauri-apps/api/window";
 import { BsThreeDots } from "solid-icons/bs";
 import { startWidget } from "zebar";
 import { MenuBarItem } from "@components/menu-bar-item.component";
 import {
   TRAY_MENU,
-  TRAY_MENU_CLOSED_AT,
+  TRAY_MENU_EVENTS,
   trayApps,
   trayMenuSize,
 } from "@components/tray-menu";
 import { useProviders } from "@providers/index";
-
-/**
- * Time after the menu closed in which a click does not open it again. Pressing
- * the button takes focus from an open menu, which closes it before the click
- * arrives; that click is meant to dismiss it.
- */
-const REOPEN_DELAY_MS = 400;
+import { toggleSurface } from "@providers/surfaces";
 
 /** "..." button that opens a menu with the apps in the system tray. */
 export function TrayMenuButton() {
   const providers = useProviders();
 
-  /** Opens the menu with its right edge aligned to the button's. */
+  /**
+   * Opens the menu with its right edge aligned to the button's.
+   * @returns Promise that resolves when the menu closes.
+   */
   async function openMenu(button: HTMLElement) {
-    const closedAt = Number(localStorage.getItem(TRAY_MENU_CLOSED_AT) ?? 0);
-    if (Date.now() - closedAt < REOPEN_DELAY_MS) return;
+    const closed = Promise.withResolvers<void>();
+    await once(TRAY_MENU_EVENTS.closed, () => closed.resolve());
 
     const { width, height } = trayMenuSize(trayApps(providers.tray?.icons).length);
     const left = Math.max(0, button.getBoundingClientRect().right - width);
@@ -41,12 +39,19 @@ export function TrayMenuButton() {
         : { type: "primary" },
       dockToEdge: { enabled: false, edge: null, windowMargin: "0px" },
     });
+    await closed.promise;
   }
 
   return (
     <MenuBarItem
       label="Running apps"
-      onActivate={({ currentTarget }) => void openMenu(currentTarget)}
+      onActivate={({ currentTarget }) =>
+        void toggleSurface(
+          "tray-menu",
+          () => openMenu(currentTarget),
+          () => emit(TRAY_MENU_EVENTS.close),
+        )
+      }
     >
       <BsThreeDots class="w-4 h-4" />
     </MenuBarItem>

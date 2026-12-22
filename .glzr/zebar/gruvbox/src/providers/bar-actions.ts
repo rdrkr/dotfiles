@@ -1,4 +1,5 @@
 import { currentWidget, shellExec } from "zebar";
+import { toggleSurface } from "@providers/surfaces";
 
 /** Native Windows surfaces the bar can open, see `scripts/bar-actions.ahk`. */
 export type BarAction =
@@ -26,15 +27,31 @@ export function scriptsDirectory(): string {
 }
 
 /**
- * Opens a native Windows surface, such as the notification center.
- * @param action - Surface to open.
+ * Runs `scripts/bar-actions.ahk` until it ends.
+ * @param args - Arguments for the script.
+ * @returns What the script printed.
  */
-export async function runBarAction(action: BarAction): Promise<void> {
-  try {
-    await shellExec("cmd", ["/d", "/c", AUTOHOTKEY, "bar-actions.ahk", action], {
-      cwd: scriptsDirectory(),
-    });
-  } catch (e) {
-    console.error(`[BarActions] ${action} failed:`, e);
-  }
+async function runScript(...args: string[]): Promise<string> {
+  const { stdout } = await shellExec(
+    "cmd",
+    ["/d", "/c", AUTOHOTKEY, "bar-actions.ahk", ...args],
+    { cwd: scriptsDirectory() },
+  );
+  return stdout.trim();
+}
+
+/**
+ * Opens a native Windows surface, such as the notification center, or closes it
+ * if it is open.
+ * @param action - Surface to toggle.
+ */
+export function runBarAction(action: BarAction): Promise<void> {
+  return toggleSurface(
+    action,
+    () => runScript(action),
+    async (closed) => {
+      const windowHandle = await closed;
+      if (windowHandle) await runScript("close", windowHandle);
+    },
+  );
 }
