@@ -33,11 +33,15 @@
         "shellCommands": [
           {
             "program": "powershell",
-            "argsRegex": "^-NoProfile -Command \\$r=0"
+            "argsRegex": "^-NoProfile -ExecutionPolicy Bypass -File system-status\\.ps1$"
+          },
+          {
+            "program": "cmd",
+            "argsRegex": "^/d /c %LOCALAPPDATA%\\\\Programs\\\\AutoHotkey\\\\v2\\\\AutoHotkey64\\.exe bar-actions\\.ahk [a-z-]+$"
           },
           {
             "program": "komorebic",
-            "argsRegex": "^focus-workspace \\d+$"
+            "argsRegex": "^(focus-workspace \\d+|subscribe-socket zebar\\.sock)$"
           }
         ]
       },
@@ -59,6 +63,26 @@
           }
         }
       ]
+    },
+    {
+      "name": "tray-menu",
+      "htmlPath": "./dist/src/widgets/tray-menu/index.html",
+      "zOrder": "top_most",
+      "shownInTaskbar": false,
+      "focused": true,
+      "resizable": false,
+      "transparent": true,
+      "includeFiles": [
+        "dist/**/*"
+      ],
+      "caching": {
+        "defaultDuration": 604800,
+        "rules": []
+      },
+      "privileges": {
+        "shellCommands": []
+      },
+      "presets": []
     }
   ]
 }

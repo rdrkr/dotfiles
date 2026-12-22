@@ -1,8 +1,18 @@
-import { GroupItem } from "@components/group.component";
+import { MenuBarItem } from "@components/menu-bar-item.component";
+import { runBarAction } from "@providers/bar-actions";
 import { useProviders } from "@providers/index";
 
+/** Clock that opens the notification center and calendar. */
 export function DateTimeWidget() {
   const providers = useProviders();
 
-  return <GroupItem class="text-gruvbox-mint bold">{providers.date?.formatted}</GroupItem>;
+  return (
+    <MenuBarItem
+      label="Notifications and calendar"
+      class="text-gruvbox-mint"
+      onActivate={() => runBarAction("notifications")}
+    >
+      {providers.date?.formatted}
+    </MenuBarItem>
+  );
 }

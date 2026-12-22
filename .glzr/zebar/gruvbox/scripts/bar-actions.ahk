@@ -34,10 +34,15 @@ ACTIONS[action]()
 ExitApp(0)
 
 /**
- * Shows a menu of the installed keyboard layouts at the mouse cursor and
+ * Shows a menu of the installed keyboard layouts below the clicked bar and
  * switches the window that was active before the bar was clicked to the choice.
  */
 ShowLanguageMenu() {
+	CoordMode("Mouse", "Screen")
+	CoordMode("Menu", "Screen")
+	MouseGetPos(&menuX, , &bar)
+	WinGetPos(, &barTop, , &barHeight, bar)
+
 	target := LastActiveWindow()
 	current := target ? KeyboardLayoutOf(target) : 0
 
@@ -51,7 +56,7 @@ ShowLanguageMenu() {
 	}
 	languages.Add()
 	languages.Add("Language settings…", (*) => Run("ms-settings:regionlanguage"))
-	languages.Show()
+	languages.Show(menuX, barTop + barHeight)
 	Sleep(50)   ; the chosen item's callback runs after Show returns
 }
 
@@ -118,13 +123,19 @@ LayoutName(layout) {
 }
 
 /**
- * Activates a window and asks it to use a keyboard layout.
+ * Activates a window with a keyboard layout.
+ *
+ * Windows shares one layout between all windows by default, so setting it here,
+ * while this script is in the foreground, carries over to the window. The message
+ * covers the "different input method for each app window" setting; Windows rejects
+ * it for elevated windows.
  * @param {Integer} hwnd - Window to switch.
  * @param {Integer} layout - Keyboard layout handle (HKL).
  */
 SwitchLayout(hwnd, layout, *) {
 	if !hwnd
 		return
+	DllCall("ActivateKeyboardLayout", "Ptr", layout, "UInt", 0)
 	try {
 		WinActivate(hwnd)
 		WinWaitActive(hwnd, , 1)

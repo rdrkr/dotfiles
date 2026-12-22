@@ -1,55 +1,84 @@
+import { Show } from "solid-js";
+import { BatteryOutput } from "zebar";
+import { MenuBarItem } from "@components/menu-bar-item.component";
+import { runBarAction } from "@providers/bar-actions";
 import { useProviders } from "@providers/index";
-import { GroupItem } from "@components/group.component";
-import { createMemo, Show, Switch, Match } from "solid-js";
-import {
-  FaSolidBatteryEmpty,
-  FaSolidBatteryQuarter,
-  FaSolidBatteryHalf,
-  FaSolidBatteryFull,
-} from "solid-icons/fa";
-import { RiDeviceBatteryChargeLine } from "solid-icons/ri";
+
+/** Width of the battery icon's fill at 100%, in SVG units. */
+const FULL_WIDTH = 19;
+
+/** Symbol drawn over the battery and tooltip text, by charging state. */
+const POWER_STATES: Partial<
+  Record<BatteryOutput["state"], { text: string; symbol: string }>
+> = {
+  charging: { text: "charging", symbol: "M13.5 0.5 7.5 7.5h4l-1 5 6-7h-4z" },
+  full: {
+    text: "plugged in",
+    symbol: "M9.5 2.5v2.5h-1v2a3 3 0 0 0 2.4 2.9v2.1h1.2v-2.1a3 3 0 0 0 2.4-2.9v-2h-1v-2.5h-1.2v2.5h-1.6v-2.5z",
+  },
+};
 
 /**
- * Displays the current battery charge percentage and charging status.
- * The icon changes based on the current charge level, and a charging
- * indicator is shown when the device is plugged in.
+ * Formats a duration as hours and minutes.
+ * @param ms - Duration in milliseconds.
+ * @returns Text such as "1:05".
+ */
+function formatDuration(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
+/**
+ * Battery charge, with a bolt over the icon while charging and a plug when full
+ * on external power. Opens the power settings.
  */
 export function BatteryWidget() {
   const providers = useProviders();
-
-  const chargePercent = createMemo(
-    () => providers.battery?.chargePercent ?? 0,
-  );
-  const isCharging = createMemo(
-    () => providers.battery?.isCharging ?? false,
-  );
+  const charge = () => Math.round(providers.battery?.chargePercent ?? 0);
+  const power = () => {
+    const state = providers.battery?.state;
+    return state && POWER_STATES[state];
+  };
+  const label = () => {
+    const { timeTillFull, timeTillEmpty } = providers.battery ?? {};
+    return [
+      `Battery: ${charge()}%`,
+      power()?.text,
+      timeTillFull && `${formatDuration(timeTillFull)} until full`,
+      timeTillEmpty && `${formatDuration(timeTillEmpty)} remaining`,
+    ]
+      .filter(Boolean)
+      .join(", ");
+  };
 
   return (
     <Show when={providers.battery}>
-      <GroupItem class="flex items-center gap-1">
-        <Switch
-          fallback={
-            <FaSolidBatteryFull class="w-4 h-4 text-gruvbox-mint" />
-          }
-        >
-          <Match when={isCharging()}>
-            <RiDeviceBatteryChargeLine class="w-4 h-4 text-gruvbox-mint" />
-          </Match>
-          <Match when={!isCharging() && chargePercent() <= 10}>
-            <FaSolidBatteryEmpty class="w-4 h-4 text-gruvbox-cherry" />
-          </Match>
-          <Match when={!isCharging() && chargePercent() <= 30}>
-            <FaSolidBatteryQuarter class="w-4 h-4 text-gruvbox-watermelon" />
-          </Match>
-          <Match when={!isCharging() && chargePercent() <= 55}>
-            <FaSolidBatteryHalf class="w-4 h-4 text-gruvbox-peach" />
-          </Match>
-          <Match when={!isCharging() && chargePercent() <= 80}>
-            <FaSolidBatteryFull class="w-4 h-4 text-gruvbox-lavender" />
-          </Match>
-        </Switch>
-        {Math.round(chargePercent())}%
-      </GroupItem>
+      <MenuBarItem label={label()} onActivate={() => runBarAction("battery")}>
+        <svg viewBox="0 0 26 13" class="w-[26px] h-[13px]" aria-hidden="true">
+          <rect
+            x="0.5" y="0.5" width="22" height="12" rx="3.5"
+            fill="none" stroke="currentColor" stroke-opacity="0.6"
+          />
+          <path d="M24 4.5v4a2.2 2.2 0 0 0 0-4z" fill="currentColor" fill-opacity="0.6" />
+          <rect
+            x="2" y="2" width={(FULL_WIDTH * charge()) / 100} height="9" rx="2"
+            fill="currentColor"
+          />
+          <Show when={power()}>
+            {(state) => (
+              <path
+                d={state().symbol}
+                fill="currentColor"
+                stroke="var(--color-gruvbox-base)"
+                stroke-width="1.6"
+                stroke-linejoin="round"
+                paint-order="stroke"
+              />
+            )}
+          </Show>
+        </svg>
+        {charge()}%
+      </MenuBarItem>
     </Show>
   );
 }

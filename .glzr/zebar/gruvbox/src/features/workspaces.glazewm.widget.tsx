@@ -4,8 +4,14 @@ import { GroupItem } from "@components/group.component";
 import { useProviders } from "@providers/index";
 import { createStoredSignal } from "@/components/signal-storage.hook";
 import { WorkspaceDisplayMode } from "@/components/workspaces.types";
-import { FaBrandsApple } from "solid-icons/fa";
-import { shellExec } from "zebar";
+import { KomorebiWorkspace, shellExec } from "zebar";
+
+/** Whether a workspace holds any window, however that window is laid out. */
+const isPopulated = (workspace: KomorebiWorkspace) =>
+  workspace.tilingContainers.length > 0 ||
+  workspace.floatingWindows.length > 0 ||
+  workspace.monocleContainer !== null ||
+  workspace.maximizedWindow !== null;
 
 export function WorkspacesGlazewmWidget() {
   const providers = useProviders();
@@ -48,12 +54,11 @@ export function WorkspacesGlazewmWidget() {
         toggleDisplayMode();
       }}
     >
-      <FaBrandsApple class="mr-2 text-gruvbox-watermelon w-4.5 h-4.5" />
       <Index each={providers.komorebi?.currentMonitor.workspaces}>
         {(workspace, index) => (
           <Presence exitBeforeEnter>
             <Show
-              when={(workspace().tilingContainers && workspace().tilingContainers.length > 0) || (workspace().floatingWindows && workspace().floatingWindows.length > 0) || index === providers.komorebi?.currentMonitor.focusedWorkspaceIndex}
+              when={isPopulated(workspace()) || index === providers.komorebi?.currentMonitor.focusedWorkspaceIndex}
             >
               <Motion.span
                 class="origin-left inline-flex items-center justify-center h-full w-full py-1"

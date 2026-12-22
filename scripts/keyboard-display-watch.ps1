@@ -148,10 +148,11 @@ function Set-DeskLayout([bool]$Connected) {
     Restarts the status bar after a screen switch, so it is laid out on the new
     screen and stays in front.
 .DESCRIPTION
-    Only restarts a bar that is running. komorebic-hotkeys.ahk starts zebar
-    elevated; this watcher inherits the hotkey script's elevation, and if it
-    cannot stop the bar, it says so and leaves the old one alone rather than
-    starting a second copy.
+    Only restarts a bar that is running. This watcher inherits the hotkey script's
+    elevation, but the bar has to run without it to see the tray icons of normal
+    apps, so Explorer starts it, as in komorebic-hotkeys.ahk. If the bar cannot be
+    stopped, it says so and leaves the old one alone rather than starting a second
+    copy.
 #>
 function Restart-Bar {
     if (-not $BarProcess) { return }
@@ -159,9 +160,10 @@ function Restart-Bar {
     if ($running.Count -eq 0) { return }
     Start-Sleep -Seconds $BarSettleSeconds
     try {
+        $barPath = $running[0].Path
         $running | Stop-Process -Force -ErrorAction Stop
         $running | ForEach-Object { $_.WaitForExit(5000) | Out-Null }
-        Start-Process -FilePath "$BarProcess.exe" -WindowStyle Hidden
+        Start-Process -FilePath explorer.exe -ArgumentList "`"$barPath`""
         Write-Log "restarted $BarProcess"
     } catch {
         Write-Log "could not restart ${BarProcess}: $_"

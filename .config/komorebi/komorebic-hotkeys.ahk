@@ -6,20 +6,137 @@ if not A_IsAdmin {
 	ExitApp
 }
 
+; At normal priority a busy CPU can pause the script halfway through a hotkey, long
+; enough for a modifier to be released unnoticed (see Send below).
+ProcessSetPriority("High")
+
+/**
+ * Runs a komorebic command and waits for it to finish.
+ * @param {String} cmd Arguments for komorebic.exe.
+ */
 Komorebic(cmd) {
-	RunWait(format("*RunAs komorebic.exe {}", cmd), , "Hide")
+	RunWait("komorebic.exe " cmd, , "Hide")
+}
+
+/**
+ * Runs a komorebic command without waiting, so a hotkey is ready again at once.
+ * @param {String} cmd Arguments for komorebic.exe.
+ */
+KomorebicAsync(cmd) {
+	Run("komorebic.exe " cmd, , "Hide")
+}
+
+/** Modifier keys a hotkey can be holding while it sends other keys. */
+global MODIFIER_KEYS := ["LWin", "RWin", "LCtrl", "RCtrl", "LAlt", "RAlt", "LShift", "RShift"]
+
+/**
+ * Replaces the built-in Send for every hotkey: sends the keys, then makes sure no
+ * modifier stays down.
+ *
+ * Send releases the held modifiers and presses them again afterwards. One that is
+ * let go in between is pressed again for good. Only modifiers held on the local
+ * keyboard are checked: Deskflow's are injected, so they never look physically held.
+ * @param {String} keys Keys in Send syntax.
+ */
+Send(keys) {
+	held := []
+	for key in MODIFIER_KEYS
+		if GetKeyState(key, "P")
+			held.Push(key)
+	SendInput(keys)
+	if held.Length
+		SetTimer(ReleaseStuckKeys.Bind(held), -100)
+}
+
+/**
+ * Releases the given keys that are down for Windows but not on the keyboard.
+ * @param {Array} keys Key names to check.
+ */
+ReleaseStuckKeys(keys) {
+	for key in keys
+		if GetKeyState(key) && !GetKeyState(key, "P")
+			SendInput("{Blind}{vkE8}{" key " up}")   ; vkE8: see ~LWin below
 }
 
 ; Whether komorebi tiling and its WM hotkeys are active. Enabled on every
 ; start/reload; flipped by ToggleKomorebi (like AeroSpace's `enable toggle`).
 global gKomorebiEnabled := true
 
+/**
+ * WM hotkeys and what they do, active only while komorebi is enabled.
+ *
+ * They are switched with Hotkey() rather than `#HotIf gKomorebiEnabled`: only a
+ * #HotIf made of a single WinActive/WinExist call is evaluated by the keyboard hook
+ * itself. Any other one makes every press wait for the script's main thread, and
+ * under load Windows gives up on the hook and passes the key through. Combine
+ * windows with GroupAdd instead of && and ||.
+ *
+ * Ctrl+Alt+Win+Left/Right are deliberately unbound: Deskflow uses them to jump to
+ * the neighbouring machine (.config/deskflow/deskflow-server.conf).
+ */
+global WM_HOTKEYS := Map(
+	; Focus windows
+	"^Left", "focus left",
+	"^Right", "focus right",
+	"^Up", "focus up",
+	"^Down", "focus down",
+	"!^#Down", "focus down",
+	"!^#Up", "focus up",
+	; Move windows
+	"+^Left", "move left",
+	"+^Right", "move right",
+	"+^Up", "move up",
+	"+^Down", "move down",
+	"^!+#Left", "move left",
+	"^!+#Down", "move down",
+	"^!+#Up", "move up",
+	"^!+#Right", "move right",
+	; Workspaces
+	"!1", "focus-workspace 0",
+	"!2", "focus-workspace 1",
+	"!3", "focus-workspace 2",
+	"!4", "focus-workspace 3",
+	"!5", "focus-workspace 4",
+	"!6", "focus-workspace 5",
+	; Next/previous workspace (skipping empty workspaces)
+	"^!Right", (*) => CycleWorkspaceSkipEmpty(1),
+	"^!Left", (*) => CycleWorkspaceSkipEmpty(-1),
+	; Move to workspace
+	"^+1", "move-to-workspace 0",
+	"^+2", "move-to-workspace 1",
+	"^+3", "move-to-workspace 2",
+	"^+4", "move-to-workspace 3",
+	"^+5", "move-to-workspace 4",
+	"^+6", "move-to-workspace 5",
+	; Resize
+	"^-", "resize-axis horizontal decrease",
+	"^=", "resize-axis horizontal increase",
+	"+^-", "resize-axis vertical decrease",
+	"+^=", "resize-axis vertical increase",
+	; Layout
+	"!/", "toggle-float",
+	"!,", "flip-layout horizontal",
+	; Close
+	"!+q", "close"
+)
+for key, action in WM_HOTKEYS
+	Hotkey(key, WmHotkeyCallback(action))
+
+/**
+ * Returns the hotkey callback for an entry of WM_HOTKEYS.
+ * @param {String|Func} action komorebic arguments, or a function to call.
+ * @returns {Func} The callback.
+ */
+WmHotkeyCallback(action) => action is Func ? action : (*) => KomorebicAsync(action)
+
 ; Toggle komorebi on/off. While off, komorebi is paused (windows are left where
-; they are and no longer managed) and the WM hotkeys guarded by
-; `#HotIf gKomorebiEnabled` pass through to the active app untouched.
+; they are and no longer managed) and the WM_HOTKEYS pass through to the active
+; app untouched.
 ToggleKomorebi() {
 	global gKomorebiEnabled
 	gKomorebiEnabled := !gKomorebiEnabled
+	for key in WM_HOTKEYS
+		Hotkey(key, gKomorebiEnabled ? "On" : "Off")
 	Komorebic("toggle-pause")
 	ToolTip(gKomorebiEnabled ? "komorebi enabled" : "komorebi disabled")
 	SetTimer(() => ToolTip(), -1500)
@@ -70,7 +187,7 @@ CycleWorkspaceSkipEmpty(dir) {
 
 	if (bits = "") {
 		; Subscriber not ready yet: fall back to komorebi's own cycling.
-		Run(format("komorebic.exe cycle-workspace {}", dir > 0 ? "next" : "previous"), , "Hide")
+		KomorebicAsync("cycle-workspace " (dir > 0 ? "next" : "previous"))
 		return
 	}
 
@@ -95,21 +212,29 @@ CycleWorkspaceSkipEmpty(dir) {
 
 	gNavOptCur := target
 	gNavOptTime := A_TickCount
-	Run(format("komorebic.exe focus-workspace {}", target), , "Hide")
+	KomorebicAsync("focus-workspace " target)
 }
 
 ; Disable Win+L lock screen so AHK can intercept it
 RegWrite(1, "REG_DWORD", "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\System", "DisableLockWorkstation")
 
+; Let a busy hook take 1 second, the most Windows allows, before it is skipped (300 ms
+; by default). Applies from the next sign-in.
+RegWrite(1000, "REG_DWORD", "HKEY_CURRENT_USER\Control Panel\Desktop", "LowLevelHooksTimeout")
+
 ; Start Komorebi
 Komorebic("start")
+if ProcessExist("komorebi.exe")
+	ProcessSetPriority("High", "komorebi.exe")
 
 ; Start Komorebi Bar or Zebar
 ; Run("*RunAs komorebi-bar.exe", , "Hide", &BarPID)
 ; Sleep(1000)
 ;if !ProcessExist(BarPID) {
 	RunWait(A_ComSpec ' /c cd /d "' EnvGet("USERPROFILE") '\.glzr\zebar\gruvbox" && pnpm build', , "Hide")
-	Run("*RunAs zebar.exe", , "Hide")
+	; Explorer starts zebar without this script's elevation: Windows keeps tray icon
+	; messages of normal apps from an elevated zebar, which would miss them.
+	Run('explorer.exe "' A_ProgramFiles '\glzr.io\Zebar\zebar.exe"')
 ;}
 
 ; Start the resident komorebi event subscriber that keeps workspace-population
@@ -206,26 +331,16 @@ LWin & Tab::AltTab
 ; and outside psmux PSReadLine (profile.ps1) and zsh bind its ESC DEL form to
 ; backward-kill-word. IntelliJ is excluded too: its macOS keymap binds the chord
 ; directly (see intellij-mac-keymap.py).
-GroupAdd("Terminals", "ahk_exe WindowsTerminal.exe")
-GroupAdd("Terminals", "ahk_exe OpenConsole.exe")
-GroupAdd("Terminals", "ahk_exe conhost.exe")
-#HotIf !WinActive("ahk_group Terminals") && !WinActive("ahk_exe idea64.exe")
+for exe in ["WindowsTerminal.exe", "OpenConsole.exe", "conhost.exe", "idea64.exe"]
+	GroupAdd("OwnOptionBackspace", "ahk_exe " exe)
+#HotIf !WinActive("ahk_group OwnOptionBackspace")
 !Backspace:: Send("^{Backspace}")
 #HotIf
 
-#HotIf gKomorebiEnabled
-^Left:: Komorebic("focus left")
-^Right:: Komorebic("focus right")
-^Up:: Komorebic("focus up")
-^Down:: Komorebic("focus down")
-+^Left:: Komorebic("move left")
-+^Right:: Komorebic("move right")
-+^Up:: Komorebic("move up")
-+^Down:: Komorebic("move down")
-#HotIf
-
 ; Essential Mac shortcuts (Cmd+C, Cmd+V, etc.) mapped from Win (#)
-#HotIf WinActive("ahk_exe ms-teams.exe") || WinActive("ahk_exe idea64.exe")
+for exe in ["ms-teams.exe", "idea64.exe"]
+	GroupAdd("OwnShiftEnter", "ahk_exe " exe)
+#HotIf WinActive("ahk_group OwnShiftEnter")
 +Enter:: Send("+{Enter}")
 #HotIf
 +Enter:: Send("^j")
@@ -279,58 +394,8 @@ GroupAdd("Terminals", "ahk_exe conhost.exe")
 +#3:: Send("#{PrintScreen}")
 +#4:: Send("#+s")
 
-; WM hotkeys below are only active while komorebi is enabled (see ToggleKomorebi)
-#HotIf gKomorebiEnabled
-
-; Focus windows. Ctrl+Alt+Win+Left/Right are deliberately unbound: Deskflow
-; uses them to jump to the neighbouring machine (.config/deskflow/
-; deskflow-server.conf); Ctrl+Left/Right above cover komorebi focus.
-!^#Down:: Komorebic("focus down")
-!^#Up:: Komorebic("focus up")
-
-; Workspaces
-!1:: Komorebic("focus-workspace 0")
-!2:: Komorebic("focus-workspace 1")
-!3:: Komorebic("focus-workspace 2")
-!4:: Komorebic("focus-workspace 3")
-!5:: Komorebic("focus-workspace 4")
-!6:: Komorebic("focus-workspace 5")
-
-; Next/Prev workspace (skipping empty workspaces)
-^!Right:: CycleWorkspaceSkipEmpty(1)
-^!Left:: CycleWorkspaceSkipEmpty(-1)
-
-; Move
-^!+#Left:: Komorebic("move left")
-^!+#Down:: Komorebic("move down")
-^!+#Up:: Komorebic("move up")
-^!+#Right:: Komorebic("move right")
-
-; Move to workspace
-^+1:: Komorebic("move-to-workspace 0")
-^+2:: Komorebic("move-to-workspace 1")
-^+3:: Komorebic("move-to-workspace 2")
-^+4:: Komorebic("move-to-workspace 3")
-^+5:: Komorebic("move-to-workspace 4")
-^+6:: Komorebic("move-to-workspace 5")
-
-; Resize
-^-:: Komorebic("resize-axis horizontal decrease")
-^=:: Komorebic("resize-axis horizontal increase")
-+^-:: Komorebic("resize-axis vertical decrease")
-+^=:: Komorebic("resize-axis vertical increase")
-
-; Layout
-!/:: Komorebic("toggle-float")
-!,:: Komorebic("flip-layout horizontal")
-
-; Close
-!+q:: Komorebic("close")
-#HotIf
-
-; IntelliJ's macOS Cmd chords. Keep this below the WM hotkeys above: when several
-; variants of a hotkey match, AutoHotkey fires the one defined first, so the WM
-; chords win here just as AeroSpace's do on the Mac.
+; IntelliJ's macOS Cmd chords. They would win over a WM_HOTKEYS entry with the same
+; keys, so intellij-mac-keymap.py leaves out the chords the window manager owns.
 #Include %A_ScriptDir%\intellij-mac-hotkeys.ahk
 
 ; Disable mouse zoom

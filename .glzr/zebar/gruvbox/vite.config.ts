@@ -24,6 +24,7 @@ export default defineConfig({
 		rollupOptions: {
 			input: {
 				"bar.glazewm": resolve(widgetsDir, "bar/glazewm", "index.html"),
+				"tray-menu": resolve(widgetsDir, "tray-menu", "index.html"),
 			},
 		},
 	},
