@@ -10,7 +10,14 @@ cd "$UIX_STORAGE_PATH" || exit 1
 
 # The webcam relay runs here because only this app's children have the camera grant.
 relay_config="${HOME}/dotfiles/scripts/homebridge/mediamtx.yml"
-(while true; do mediamtx "$relay_config"; sleep 5; done) &
+# A capture left over from a killed relay keeps the webcam locked and can ignore SIGTERM.
+(
+  while true; do
+    pkill -KILL -f 'avfoundation .*rtsp://127\.0\.0\.1:8554/c920'
+    mediamtx "$relay_config"
+    sleep 5
+  done
+) &
 
 exec node /opt/homebrew/lib/node_modules/homebridge-config-ui-x/dist/bin/hb-service.js \
   run -I -U "$UIX_STORAGE_PATH"

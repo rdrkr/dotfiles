@@ -25,11 +25,11 @@ paths:
   c920:
     runOnInit: >-
       /Users/ronendruker/.homebridge/ffmpeg-c920.sh -hide_banner -nostats -loglevel error
-      -f avfoundation -framerate 30 -video_size 1920x1080 -i @C920@
-      -map 0:v -map 0:a -c:v h264_videotoolbox -realtime 1 -pix_fmt yuv420p -profile:v high
+      -f avfoundation -pixel_format nv12 -framerate 30 -video_size 1920x1080 -i @C920@
+      -map 0:v -map 0:a -c:v h264_videotoolbox -realtime 1 -profile:v high
       -b:v 5M -g 30 -c:a aac -b:a 64k -ac 1 -ar 32000
       -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/c920
-      -map 0:v -an -c:v h264_videotoolbox -realtime 1 -pix_fmt yuv420p -s 640x360 -r 5
+      -map 0:v -an -c:v h264_videotoolbox -realtime 1 -s 640x360 -r 5
       -b:v 400k -g 5 -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/c920_sub
     runOnInitRestart: yes
   c920_sub:
