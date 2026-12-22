@@ -23,6 +23,7 @@ ACTIONS := Map(
 	"bluetooth", () => Run("ms-settings:bluetooth"),
 	"battery", () => Run("ms-settings:powersleep"),
 	"network", () => Run("ms-settings:network-status"),
+	"weather", () => Send("#w"),
 	"language", ShowLanguageMenu
 )
 
@@ -82,16 +83,26 @@ KeyboardLayoutOf(hwnd) {
 }
 
 /**
- * Lists the keyboard layouts loaded for the current user.
+ * Lists the user's configured keyboard layouts.
+ *
+ * Windows also reports layouts that some application loaded on its own; those
+ * are missing from the user's Preload list and are left out.
  * @returns {Array} Keyboard layout handles (HKL).
  */
 InstalledLayouts() {
+	configured := Map()
+	loop reg "HKCU\Keyboard Layout\Preload", "V"
+		configured[Integer("0x" RegRead()) & 0xFFFF] := true
+
 	count := DllCall("GetKeyboardLayoutList", "Int", 0, "Ptr", 0)
 	handles := Buffer(count * A_PtrSize)
 	DllCall("GetKeyboardLayoutList", "Int", count, "Ptr", handles)
 	layouts := []
-	loop count
-		layouts.Push(NumGet(handles, (A_Index - 1) * A_PtrSize, "Ptr"))
+	loop count {
+		layout := NumGet(handles, (A_Index - 1) * A_PtrSize, "Ptr")
+		if configured.Has(layout & 0xFFFF)
+			layouts.Push(layout)
+	}
 	return layouts
 }
 
