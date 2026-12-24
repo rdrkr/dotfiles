@@ -25,6 +25,8 @@
 ---   queues     whether the app performs what an action queues in the window whose
 ---              key ran it. Rex for Windows does so in its first window, so there
 ---              keys that act on a window are bound straight to Rex's own actions
+---   prefix_helper  where Rex can't show by itself that the prefix is pending: `script`,
+---              the AutoHotkey script that does, and `menu`, the file it reads the keys from
 ---   bar        returns the command line that runs a command (a list) in the
 ---              private tmux or psmux server named `server`
 ---   launch     starts a command (a list) that outlives the action running it
@@ -68,6 +70,7 @@ local platforms = {
     local launch = function(command)
       rex.exec.start(command, { detach = true, stdout = false, stderr = false })
     end
+    local autohotkey = os.getenv("LOCALAPPDATA") .. "\\Programs\\AutoHotkey\\v2\\AutoHotkey64.exe"
     return {
       mod = "ctrl",
       home = os.getenv("USERPROFILE"),
@@ -75,6 +78,10 @@ local platforms = {
       transport = "named_pipe",
       last_directory = os.getenv("LOCALAPPDATA") .. "\\rex-last-directory.txt",
       queues = false,
+      prefix_helper = {
+        script = { autohotkey, os.getenv("USERPROFILE") .. "\\dotfiles\\scripts\\rex-prefix.ahk" },
+        menu = os.getenv("LOCALAPPDATA") .. "\\rex-tmux-keys.txt",
+      },
       bar = function(server, command)
         return { "psmux", "-L", server, unpack(command) }
       end,
@@ -82,10 +89,7 @@ local platforms = {
       -- A queued Close Window would close the app's first window. The key was just
       -- pressed, so the right one is the active window.
       close_window = function()
-        local _, err = rex.exec({
-          os.getenv("LOCALAPPDATA") .. "\\Programs\\AutoHotkey\\v2\\AutoHotkey64.exe",
-          "/ErrorStdOut", "*",
-        }, { stdin = 'if WinActive("ahk_exe rexapp.exe")\n\tWinClose("A")\n', timeout = 2 })
+        local _, err = rex.exec({ autohotkey, "/ErrorStdOut", "*" }, { stdin = 'if WinActive("ahk_exe rexapp.exe")\n\tWinClose("A")\n', timeout = 2 })
         if err then rex.log("error", "close_window: " .. err) end
       end,
       open_text = function(text)
@@ -121,8 +125,9 @@ local platform = platforms[package.config:sub(1, 1) == "\\" and "windows" or "ma
 -- green again after the next key, as tmux's status line did. Escape cancels.
 -- Keys the mode doesn't bind do nothing, like unbound keys after tmux's prefix.
 --
--- Without `platform.queues` it is a plain key sequence, and Rex's key sequence
--- hints show that the prefix is pending.
+-- Without `platform.queues` it is a plain key sequence: the mode could only be
+-- entered in the app's first window, and Rex for Windows doesn't list a mode's keys.
+-- There, scripts/rex-prefix.ahk shows the indicator and the keys.
 
 --- The terminal block type, for rex.block.call.
 local terminal = "com.superlogical.terminal"
@@ -164,6 +169,38 @@ if platform.queues then
   rex.bind("ctrl+a", "tmux_prefix")
 end
 
+if platform.prefix_helper then
+  --- The pane whose indicator is lit, or nil.
+  local pending
+
+  rex.action{
+    name = "tmux_prefix_begin",
+    title = "tmux Prefix Begin",
+    description = "Light the prefix indicator (sent by rex-prefix.ahk before ctrl+a).",
+    category = "tmux",
+    --- @param ctx table the action context; ctx.block_id is the focused pane
+    run = function(ctx)
+      pending = ctx.block_id
+      indicate_prefix(ctx.block_id, "on")
+      -- a quick next key ends the prefix while the line above still runs
+      if pending ~= ctx.block_id then indicate_prefix(ctx.block_id, "off") end
+    end,
+  }
+  rex.bind("ctrl+f24", "tmux_prefix_begin")
+
+  rex.action{
+    name = "tmux_prefix_end",
+    title = "tmux Prefix End",
+    description = "Clear the prefix indicator (run by rex-prefix.ahk after the next key).",
+    category = "tmux",
+    run = function()
+      local block_id = pending
+      pending = nil
+      indicate_prefix(block_id, "off")
+    end,
+  }
+end
+
 --- A key after ctrl+a: clear the indicator, then run that key's Rex action.
 rex.action{
   name = "tmux_key",
@@ -187,11 +224,30 @@ local function prefixed(key)
   return (platform.queues and "tmux/" or "ctrl+a>") .. key
 end
 
+--- The menu of tmux keys, in the order they are bound: "key<tab>label" strings.
+local menu = {}
+
+--- What shift makes of a key on a US keyboard, where that isn't the capital letter.
+local shifted = {
+  ["1"] = "!", ["4"] = "$", ["5"] = "%", ["7"] = "&", ["9"] = "(", ["0"] = ")",
+  ["'"] = '"', ["["] = "{", ["]"] = "}", ["="] = "+", ["/"] = "?", [";"] = ":",
+}
+
+--- Adds an entry to the menu of tmux keys.
+--- @param key string the key, in Rex key syntax or as it should be shown
+--- @param label string what the key does
+local function menu_entry(key, label)
+  local shown = key:gsub("^shift%+(.)$", function(char) return shifted[char] or char:upper() end)
+  table.insert(menu, shown .. "\t" .. label)
+end
+
 --- Binds `key` pressed after the tmux prefix to a Rex action.
 --- @param key string the key after the prefix, in Rex key syntax
+--- @param label string|nil what the menu says about the key; nil leaves it out
 --- @param action string the Rex action to run
 --- @param args table|nil the action's arguments
-local function tmux(key, action, args)
+local function tmux(key, label, action, args)
+  if label then menu_entry(key, label) end
   if platform.queues then
     rex.bind(prefixed(key), "tmux_key", { run = action, with = args })
   else
@@ -402,61 +458,65 @@ rex.bind("alt+shift+j", "write_scrollback_file")
 
 --- prefix a sends a literal ctrl+a to the program (tmux-sensible's
 --- `bind a send-prefix`), e.g. for the shell's beginning-of-line.
-tmux("a", "pane.send_key", { key = "ctrl+a" })
+tmux("a", "send ctrl+a", "pane.send_key", { key = "ctrl+a" })
 --- prefix ctrl+a goes back to where focus was before (tmux-sensible's
 --- `bind C-a last-window`; Rex's history covers tabs and panes).
-tmux("ctrl+a", "client.navigate.back")
+tmux("ctrl+a", "last pane or tab", "client.navigate.back")
 
 ------------------------------------------------------------------------------
 -- tmux: windows (Rex tabs)
 ------------------------------------------------------------------------------
 
-tmux("c", "client.tab.new")                      -- new-window
-tmux("n", "client.tab.next")                     -- next-window
-tmux("ctrl+n", "client.tab.next")                -- tmux-sensible
-tmux("ctrl+p", "client.tab.previous")            -- tmux-sensible
-tmux("l", "client.navigate.back")                -- last-window
-tmux(",", "client.tab.rename")                   -- rename-window
-tmux("shift+7", "client.tab.close")              -- & kill-window
-tmux("shift+1", "pane.move_to_new_tab")          -- ! break-pane
-tmux("w", "session.switch")                      -- choose-tree
+tmux("c", "new tab", "client.tab.new")                      -- new-window
+tmux("n", "next tab", "client.tab.next")                    -- next-window
+tmux("ctrl+n", "next tab", "client.tab.next")               -- tmux-sensible
+tmux("ctrl+p", "previous tab", "client.tab.previous")       -- tmux-sensible
+tmux("l", "last pane or tab", "client.navigate.back")       -- last-window
+tmux(",", "rename tab", "client.tab.rename")                -- rename-window
+tmux("shift+7", "close tab", "client.tab.close")            -- & kill-window
+tmux("shift+1", "pane to new tab", "pane.move_to_new_tab")  -- ! break-pane
+tmux("w", "switch session", "session.switch")               -- choose-tree
 
 --- prefix 1-9 go to that tab (`set -g base-index 1`, so 1 is the first).
+menu_entry("1-9", "go to tab")
 for i = 1, 9 do
-  tmux(tostring(i), "client.tab.goto", { index = i })
+  tmux(tostring(i), nil, "client.tab.goto", { index = i })
 end
 
 ------------------------------------------------------------------------------
 -- tmux: panes
 ------------------------------------------------------------------------------
 
-tmux("shift+5", "pane.split", { direction = "right" })   -- % split -h
-tmux("shift+'", "pane.split", { direction = "down" })    -- " split -v
-tmux("x", "pane.close")                                  -- kill-pane
-tmux("z", "pane.zoom")                                   -- resize-pane -Z
-tmux("o", "pane.focus_next")                             -- select-pane -t :.+
-tmux(";", "client.navigate.back")                        -- last-pane
-tmux("shift+[", "pane.move", { direction = "up" })       -- { swap-pane -U
-tmux("shift+]", "pane.move", { direction = "down" })     -- } swap-pane -D
-tmux("space", "client.palette.toggle")                   -- tmux-which-key menu
-tmux("shift+=", "pane.balance")                          -- select-layout -E
+tmux("shift+5", "split right", "pane.split", { direction = "right" })   -- % split -h
+tmux("shift+'", "split down", "pane.split", { direction = "down" })     -- " split -v
+tmux("x", "close pane", "pane.close")                                   -- kill-pane
+tmux("z", "zoom pane", "pane.zoom")                                     -- resize-pane -Z
+tmux("o", "next pane", "pane.focus_next")                               -- select-pane -t :.+
+tmux(";", "last pane or tab", "client.navigate.back")                   -- last-pane
+tmux("shift+[", "move pane up", "pane.move", { direction = "up" })      -- { swap-pane -U
+tmux("shift+]", "move pane down", "pane.move", { direction = "down" })  -- } swap-pane -D
+tmux("space", "command palette", "client.palette.toggle")               -- tmux-which-key menu
+tmux("shift+=", "balance panes", "pane.balance")                        -- select-layout -E
 
 --- prefix arrows move focus; ctrl+arrows resize by 1 and alt+arrows by 5,
 --- as in tmux.
+menu_entry("arrows", "focus pane")
+menu_entry("ctrl+arrows", "resize pane")
+menu_entry("alt+arrows", "resize pane by 5")
 for _, dir in ipairs({ "left", "right", "up", "down" }) do
-  tmux(dir, "pane.focus", { direction = dir })
-  tmux("ctrl+" .. dir, "pane.resize", { direction = dir, amount = 1 })
-  tmux("alt+" .. dir, "pane.resize", { direction = dir, amount = 5 })
+  tmux(dir, nil, "pane.focus", { direction = dir })
+  tmux("ctrl+" .. dir, nil, "pane.resize", { direction = dir, amount = 1 })
+  tmux("alt+" .. dir, nil, "pane.resize", { direction = dir, amount = 5 })
 end
 
 ------------------------------------------------------------------------------
 -- tmux: sessions, copy mode, misc
 ------------------------------------------------------------------------------
 
-tmux("s", "session.switch")                      -- choose-session
-tmux("shift+4", "session.rename")                -- $ rename-session
-tmux("shift+9", "session.previous")              -- ( switch-client -p
-tmux("shift+0", "session.next")                  -- ) switch-client -n
+tmux("s", "switch session", "session.switch")            -- choose-session
+tmux("shift+4", "rename session", "session.rename")      -- $ rename-session
+tmux("shift+9", "previous session", "session.previous")  -- ( switch-client -p
+tmux("shift+0", "next session", "session.next")          -- ) switch-client -n
 
 --- prefix [ enters copy mode (vi keys, v selects, y yanks): tmux's in a pane
 --- with the status bar, as the scrollback is there, else Rex's.
@@ -474,15 +534,29 @@ rex.action{
   end,
 }
 rex.bind(prefixed("["), "copy_mode")
+menu_entry("[", "copy mode")
 
-tmux("]", "pane.paste")                          -- paste-buffer
-tmux("shift+/", "client.palette.toggle")         -- ? list-keys
-tmux("shift+;", "client.palette.toggle")         -- : command-prompt
-tmux("shift+r", "client.config.reload")          -- tmux-sensible: R reloads config
+tmux("]", "paste", "pane.paste")                             -- paste-buffer
+tmux("shift+/", "command palette", "client.palette.toggle")  -- ? list-keys
+tmux("shift+;", "command palette", "client.palette.toggle")  -- : command-prompt
+tmux("shift+r", "reload config", "client.config.reload")     -- tmux-sensible: R reloads config
 
 ------------------------------------------------------------------------------
 -- tmux plugins
 ------------------------------------------------------------------------------
 
-tmux("p", "pane.new_floating")                   -- tmux-floax (prefix p)
-tmux("shift+f", "pane.go_to")                    -- tmux-fzf (prefix F)
+tmux("p", "floating pane", "pane.new_floating")  -- tmux-floax (prefix p)
+tmux("shift+f", "go to anything", "pane.go_to")  -- tmux-fzf (prefix F)
+
+------------------------------------------------------------------------------
+-- The helper that shows the prefix (see the tmux prefix section)
+------------------------------------------------------------------------------
+
+if platform.prefix_helper then
+  local file = io.open(platform.prefix_helper.menu, "wb")
+  if file then
+    file:write(table.concat(menu, "\n"))
+    file:close()
+  end
+  platform.launch(platform.prefix_helper.script)
+end
