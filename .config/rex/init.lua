@@ -311,6 +311,9 @@ end
 -- displayed it), or when cmd+w closed the window showing it. A window closed
 -- some other way keeps its session counted as shown, so cmd+n starts a new
 -- session rather than showing one session in two windows.
+--
+-- All of this is about the sessions of this machine, also when the window in use
+-- shows one of another host.
 
 --- Opens a new window on an existing or a new session (see window_attach_or_new).
 local attach_script = platform.home .. "/scripts/rex-attach-window.lua"
@@ -385,6 +388,15 @@ local function remember_directory(block_id)
   end
 end
 
+--- Returns the directory for a new session when no pane of this machine is in use.
+--- @return string
+local function start_directory()
+  local file = platform.last_directory and io.open(platform.last_directory, "rb")
+  local path = file and file:read("*a")
+  if file then file:close() end
+  return path and path ~= "" and path or platform.home
+end
+
 --- cmd+n: a new window on the first session no window shows, else a new
 --- session in a new window. A shortcut recorded for cmd+n in Rex's settings
 --- takes precedence over this binding.
@@ -393,16 +405,29 @@ rex.action{
   title = "New Window (Attach to Detached Session)",
   description = "Open a window on a session no window shows, or on a new session.",
   category = "Window",
+  args = { away = "boolean?" },
   --- @param ctx table the action context; ctx.session_id is the current window's
-  run = function(ctx)
+  --- @param args table `away`: whether the window in use shows another host's session
+  run = function(ctx, args)
+    -- An action's calls go to the host of the session in use. Run from the command
+    -- line, they go to this machine.
+    if ctx.server then
+      platform.launch({ platform.cli, "do", "window_attach_or_new", "away=true" })
+      return
+    end
+    local current = not args.away and ctx.session_id or nil
     local target
     for _, id in ipairs(session_ids()) do
-      if id ~= ctx.session_id and is_detached(id) then
+      if id ~= current and is_detached(id) then
         target = id
         break
       end
     end
-    if target then detached[target] = nil else remember_directory(ctx.block_id) end
+    if target then
+      detached[target] = nil
+    elseif current then
+      remember_directory(ctx.block_id)
+    end
 
     -- The window is opened by a detached script (scripts/rex-attach-window.lua):
     -- the app answers this action's requests only after it returns, and queueing
@@ -410,6 +435,7 @@ rex.action{
     platform.launch({ platform.cli, "do", attach_script, "--args",
       rex.json.encode({
         client_id = app_client(ctx.client_id), session_id = target, own_session = not platform.queues,
+        create_in = not target and not current and start_directory() or nil,
       }) })
   end,
 }
@@ -459,9 +485,10 @@ rex.bind("alt+shift+j", "write_scrollback_file")
 --- prefix a sends a literal ctrl+a to the program (tmux-sensible's
 --- `bind a send-prefix`), e.g. for the shell's beginning-of-line.
 tmux("a", "send ctrl+a", "pane.send_key", { key = "ctrl+a" })
---- prefix ctrl+a goes back to where focus was before (tmux-sensible's
---- `bind C-a last-window`; Rex's history covers tabs and panes).
-tmux("ctrl+a", "last pane or tab", "client.navigate.back")
+--- prefix ctrl+a cancels the prefix, as escape does. tmux-sensible's
+--- `bind C-a last-window` is on prefix l only.
+menu_entry("ctrl+a", "cancel")
+rex.bind(prefixed("ctrl+a"), "tmux_key", {})
 
 ------------------------------------------------------------------------------
 -- tmux: windows (Rex tabs)

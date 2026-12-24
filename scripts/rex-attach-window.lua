@@ -3,6 +3,9 @@
 -- Usage: rex do rex-attach-window.lua --args '{"client_id": "...", "session_id": "..."}'
 --   client_id   the Rex app to open the window in
 --   session_id  the session the new window shows; a new one when left out
+--   create_in   with no session_id: the directory to create the new session in, on
+--               this machine; without it, the app creates the session, on the host
+--               of the window in use
 --   own_session true if the app's new windows start on a new session of their
 --               own, and session actions only reach its first window (Windows)
 --
@@ -77,6 +80,15 @@ local function move_session(from, to, initial)
     rex.call("session.close_window", { session_id = to, window_id = window.window_id })
   end
   if label then rex.call("session.set_label", { session_id = to, label = label }) end
+end
+
+if not target and rex.args.create_in then
+  local created = rex.call("session.create", { initial_windows = { {
+    layout = rex.layout.block{
+      flavor = "com.superlogical.terminal.shell", options = { cwd = rex.args.create_in },
+    },
+  } } })
+  target = created and created.session_id
 end
 
 local known = sessions()
