@@ -638,8 +638,7 @@ focus_rex_block() {
     rex -C "$app" do session.select session_id="$session_id" ${window_id:+window_id="$window_id"} >/dev/null 2>&1 || true
     ;;
   missing)
-    rex do "${SCRIPT_DIR}/rex-attach-window.lua" \
-      --args "$(jq -nc --arg c "$app" --arg s "$session_id" '{client_id: $c, session_id: $s}')" >/dev/null 2>&1 || true
+    rex do "${SCRIPT_DIR}/rex-attach-window.lua" client_id="$app" session_id="$session_id" >/dev/null 2>&1 || true
     ;;
   esac
 }
@@ -648,18 +647,21 @@ focus_rex_block() {
 # Subtitle enrichment
 # =============================================================================
 
+## hook_project - Echoes the project name from the hook JSON on stdin, or nothing.
+hook_project() {
+  [ -n "${HOOK_INPUT:-}" ] || return 0
+  local cwd
+  cwd=$(echo "$HOOK_INPUT" | jq -r '.cwd // empty' 2>/dev/null || echo "")
+  [ "$OS_TYPE" = "Windows" ] && cwd="${cwd//\\//}"
+  [ -z "$cwd" ] || basename "$cwd"
+}
+
 ## build_subtitle - Enriches the notification subtitle with tmux context and
 ## project name from stdin JSON (if available). Sets SUBTITLE.
 ## If --subtitle was provided, it is combined with tmux context.
 build_subtitle() {
-  local project=""
-
-  # Try to extract project name from hook JSON on stdin
-  if [ -n "${HOOK_INPUT:-}" ]; then
-    local cwd
-    cwd=$(echo "$HOOK_INPUT" | jq -r '.cwd // empty' 2>/dev/null || echo "")
-    [ -n "$cwd" ] && project=$(basename "$cwd")
-  fi
+  local project
+  project=$(hook_project)
 
   SUBTITLE="$ARG_SUBTITLE"
 
@@ -869,6 +871,26 @@ send_notification_linux() {
   "${cmd[@]}" 2>/dev/null || true
 }
 
+## send_notification_toast - Hands the notification to notify.ps1, which adds the
+## pane's context, skips panes in view, and focuses the pane on click.
+## Windows only: in WSL that script can't see the pane.
+send_notification_toast() {
+  local icon=""
+  [ -z "$ARG_APP_ICON" ] || icon=$(cygpath -w "$ARG_APP_ICON")
+  # MSYS2_ENV_CONV_EXCL: Git Bash would rewrite text that looks like a path
+  env \
+    MSYS2_ENV_CONV_EXCL="_NOTIFY_" \
+    _NOTIFY_TITLE="$ARG_TITLE" \
+    _NOTIFY_SUBTITLE="$ARG_SUBTITLE" \
+    _NOTIFY_MESSAGE="$ARG_MESSAGE" \
+    _NOTIFY_APP_ICON="$icon" \
+    _NOTIFY_TIMEOUT="$ARG_TIMEOUT" \
+    _NOTIFY_PROJECT="$(hook_project)" \
+    _NOTIFY_SKIP_TMUX_CHECK="$ARG_SKIP_TMUX_CHECK" \
+    powershell.exe -NoProfile -ExecutionPolicy Bypass \
+    -File "$(cygpath -w "${SCRIPT_DIR}/notify.ps1")" >/dev/null 2>&1 </dev/null &
+}
+
 ## send_notification_windows - Sends a notification using PowerShell on Windows/WSL.
 send_notification_windows() {
   local title="$ARG_TITLE"
@@ -961,6 +983,11 @@ main() {
   HOOK_INPUT=""
   if [ ! -t 0 ]; then
     HOOK_INPUT=$(cat)
+  fi
+
+  if [ "$OS_TYPE" = "Windows" ] && [ -f "${SCRIPT_DIR}/notify.ps1" ] && command -v powershell.exe >/dev/null; then
+    send_notification_toast
+    return
   fi
 
   # Check if we should suppress (user is looking at the pane)

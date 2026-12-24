@@ -535,6 +535,56 @@ if ($env:WT_SESSION -and
     }
 }
 
+## Commands shorter than this don't notify: nobody has looked away yet, and a
+## notification costs starting a process.
+$global:_NotifyMinSeconds = 1
+$global:_NotifyLastId = -1
+
+function Send-PaneNotification {
+    <#
+    .SYNOPSIS
+        Shows a desktop notification that focuses this pane when clicked, unless
+        the pane is in view.
+    .DESCRIPTION
+        The counterpart of notify in .zshrc, through scripts/notify.ps1. Runs in the
+        background, in Windows PowerShell; the text goes through the environment, so
+        it needs no quoting.
+    .PARAMETER Title
+        Notification title.
+    .PARAMETER Message
+        Notification text.
+    .EXAMPLE
+        Send-PaneNotification 'Build' 'Done'
+    #>
+    param([Parameter(Mandatory)][string]$Title, [string]$Message)
+
+    $script = Join-Path $env:USERPROFILE 'dotfiles\scripts\notify.ps1'
+    if (-not (Test-Path -LiteralPath $script)) { return }
+
+    $start = [System.Diagnostics.ProcessStartInfo]::new('powershell.exe',
+        "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$script`"")
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.EnvironmentVariables['_NOTIFY_TITLE'] = $Title
+    $start.EnvironmentVariables['_NOTIFY_MESSAGE'] = $Message
+    # PowerShell 7's module path would make Windows PowerShell load modules it can't use
+    $start.EnvironmentVariables.Remove('PSModulePath')
+    [System.Diagnostics.Process]::Start($start).Dispose()
+}
+
+function Invoke-Starship-PreCommand {
+    <#
+    .SYNOPSIS
+        Notifies when a command has finished. starship calls this before each prompt;
+        the counterpart of _notify_precmd in .zshrc.
+    #>
+    $last = Get-History -Count 1
+    if (-not $last -or $last.Id -eq $global:_NotifyLastId) { return }
+    $global:_NotifyLastId = $last.Id
+    if (($last.EndExecutionTime - $last.StartExecutionTime).TotalSeconds -lt $global:_NotifyMinSeconds) { return }
+    try { Send-PaneNotification 'Command Finished' $last.CommandLine } catch { }
+}
+
 # starship prompt
 if (Get-Command starship -ErrorAction SilentlyContinue) {
     & starship init powershell | Out-String | Invoke-Expression

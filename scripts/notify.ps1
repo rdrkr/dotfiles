@@ -70,13 +70,13 @@ $script:PANE_KINDS = [ordered]@{
         Find   = { Find-RexPane }
         Label  = { param($Pane) Get-RexField (Get-RexSession $Pane.block) 'label' }
         Focus  = { param($Pane) Show-RexPane -Block $Pane.block }
-        Fields = @{ block = '^block:[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$' }
+        Fields = @{ block = '^block:[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\z' }
     }
     psmux = @{
         Find   = { Find-PsmuxPane }
         Label  = { param($Pane) $Pane.session }
         Focus  = { param($Pane) Show-PsmuxPane -Session $Pane.session -PaneId $Pane.pane }
-        Fields = @{ session = '^[\w][\w .@+-]*$'; pane = '^%\d+$' }
+        Fields = @{ session = '^[\w][\w .@+-]*\z'; pane = '^%\d+\z' }
     }
 }
 
@@ -282,7 +282,7 @@ function Show-PsmuxPane {
     #>
     param([Parameter(Mandatory)][string]$Session, [Parameter(Mandatory)][string]$PaneId)
 
-    foreach ($index in @(& psmux list-windows -t $Session -F '#{window_index}' 2>$null)) {
+    foreach ($index in @(& psmux list-windows -t $Session -F '#{window_index}' 2>$null) -match '\d') {
         $target = "${Session}:$("$index".Trim())"
         foreach ($line in @(& psmux list-panes -t $target -F '#{pane_index}|#{pane_id}' 2>$null)) {
             $paneIndex, $id = "$line".Trim() -split '\|'
@@ -340,6 +340,23 @@ function Get-RexField {
     return $null
 }
 
+function Get-RexJson {
+    <#
+    .SYNOPSIS
+        Runs a rex command with --json and parses what it prints.
+    .PARAMETER Arguments
+        The command and its arguments.
+    .OUTPUTS
+        PSCustomObject, or $null when the command failed or Rex isn't installed.
+    #>
+    param([Parameter(Mandatory)][string[]]$Arguments)
+
+    if (-not (Get-Command rex -ErrorAction SilentlyContinue)) { return $null }
+    $json = & rex @Arguments --json 2>$null | Out-String
+    if (-not $json.Trim()) { return $null }
+    return $json | ConvertFrom-Json
+}
+
 function Get-RexSession {
     <#
     .SYNOPSIS
@@ -351,10 +368,7 @@ function Get-RexSession {
     #>
     param([Parameter(Mandatory)][string]$Block)
 
-    if (-not (Get-Command rex -ErrorAction SilentlyContinue)) { return $null }
-    $json = & rex session inspect $Block --json 2>$null | Out-String
-    if (-not $json.Trim()) { return $null }
-    return $json | ConvertFrom-Json
+    return Get-RexJson session, inspect, $Block
 }
 
 function Show-RexPane {
@@ -379,19 +393,15 @@ function Show-RexPane {
     }
 
     & rex focus -s $session.session_id $Block 2>$null | Out-Null
-    $app = (& rex client ls --json 2>$null | Out-String | ConvertFrom-Json).clients |
-        Where-Object { (Get-RexField (Get-RexField $_ 'info') 'kind') -eq 'app' -and $_.info.platform -eq 'windows' } |
-        Select-Object -First 1
+    $app = Get-RexField (Get-RexJson client, ls) 'clients' | Where-Object {
+        $info = Get-RexField $_ 'info'
+        (Get-RexField $info 'kind') -eq 'app' -and (Get-RexField $info 'platform') -eq 'windows'
+    } | Select-Object -First 1
     if (-not $app) { return }
 
     $match = $windows | Where-Object { $_.Title.EndsWith(" - $($session.label)") } | Select-Object -First 1
     if (-not $match) {
-        # through a file: Windows PowerShell drops the quotes of a JSON argument
-        $arguments = New-TemporaryFile
-        @{ client_id = $app.client_id; session_id = $session.session_id } | ConvertTo-Json -Compress |
-            Set-Content -LiteralPath $arguments -Encoding Ascii
-        & rex do (Join-Path $PSScriptRoot 'rex-attach-window.lua') --args "@$arguments" 2>$null | Out-Null
-        Remove-Item -LiteralPath $arguments -ErrorAction SilentlyContinue
+        & rex do (Join-Path $PSScriptRoot 'rex-attach-window.lua') "client_id=$($app.client_id)" "session_id=$($session.session_id)" 2>$null | Out-Null
         return
     }
     if (-not (Show-AppWindow -Window $match)) { return }
