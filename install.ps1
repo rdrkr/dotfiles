@@ -235,6 +235,7 @@ $ScoopPackagesFile = Join-Path $ScriptDir ".config\scoop-packages.txt"
 $NpmGlobalFile = Join-Path $ScriptDir ".config\npm-global-packages-windows.txt"
 $PipxPackagesFile = Join-Path $ScriptDir ".config\pipx-packages-windows.txt"
 $BunPackagesFile = Join-Path $ScriptDir ".config\bun-packages-windows.txt"
+$PowerShellModulesFile = Join-Path $ScriptDir ".config\powershell-modules.txt"
 $PersonalizationRegFile = Join-Path $ScriptDir ".config\windows-personalization.reg"
 $StartupRegFile = Join-Path $ScriptDir ".config\windows-startup.reg"
 $StartupFolderDir = Join-Path $ScriptDir ".config\windows-startup"
@@ -298,7 +299,7 @@ function Print-Help {
     Write-Host "  -Help, -h       Show this help message and exit"
     Write-Host "  -DryRun, -d     Run in dry-run mode (no changes will be made)"
     Write-Host "  -Skip, -s LIST  Package managers restore skips, comma-separated:"
-    Write-Host "                  winget, scoop, npm, pipx, bun, pacman (MSYS2);"
+    Write-Host "                  winget, scoop, npm, pipx, bun, pwsh (modules), pacman (MSYS2);"
     Write-Host "                  forwarded to install.sh in WSL (apt, brew, nix, ...)"
 }
 
@@ -342,6 +343,47 @@ function Get-StowIgnorePatterns {
     return $patterns
 }
 
+function Test-RepoVersion {
+    <#
+    .SYNOPSIS
+        Returns whether a file is the current or an earlier version of a file in
+        the repo, so that replacing it loses nothing.
+    .PARAMETER Path
+        The file to test.
+    .PARAMETER Name
+        The repo file's path, relative to the repo.
+    .OUTPUTS
+        System.Boolean.
+    #>
+    param([string]$Path, [string]$Name)
+
+    $blob = git -C $ScriptDir hash-object "--path=$Name" -- $Path
+    if (-not $blob) { return $false }
+    if ($blob -eq (git -C $ScriptDir hash-object "--path=$Name" -- (Join-Path $ScriptDir $Name))) { return $true }
+    # raw lines: ":<old mode> <new mode> <old blob> <new blob> <status><tab><path>"
+    $versions = git -C $ScriptDir log --format= --raw --no-abbrev -- $Name | ForEach-Object { ($_ -split ' ')[2, 3] }
+    $blob -in $versions
+}
+
+function Test-LoadsRepoFile {
+    <#
+    .SYNOPSIS
+        Returns whether a file in the home directory is a small one that loads the
+        repo's version itself, such as a .psmux.conf with
+        `source-file '~/dotfiles/.psmux.conf'`.
+    .PARAMETER Path
+        The file to test.
+    .PARAMETER Name
+        The repo file's name.
+    .OUTPUTS
+        System.Boolean.
+    #>
+    param([string]$Path, [string]$Name)
+
+    $repo = [regex]::Escape((Split-Path $ScriptDir -Leaf))
+    [bool]((Get-Content -LiteralPath $Path -Raw) -match "(?m)^\s*(source|source-file|\.)\s.*$repo[\\/]$([regex]::Escape($Name))")
+}
+
 function Create-Symlinks {
     <#
     .SYNOPSIS
@@ -352,13 +394,12 @@ function Create-Symlinks {
 
     # Windows privilege strategy:
     #   - Directories -> Junction (no admin, no Developer Mode required)
-    #   - Files       -> HardLink (no admin required on NTFS)
-    # SymbolicLink is avoided because it requires admin OR Developer Mode on Windows.
+    #   - Files       -> SymbolicLink as administrator, else HardLink (see New-FileLink)
     #
     # Layout strategy (mirrors stow on Unix):
     #   - .config/* is expanded per-child so ~/.config can coexist with non-repo tools
     #   - All other top-level directories are junctioned whole into $HOME
-    #   - Top-level files are hardlinked into $HOME
+    #   - Top-level files are linked into $HOME
     # Ignore list has two layers, mirroring GNU Stow:
     #   1. Built-in defaults: VCS metadata + README/LICENSE (stow always
     #      ignores these regardless of .stowrc).
@@ -404,25 +445,38 @@ function Create-Symlinks {
         }
     }
 
-    # Helper: create a hardlink at $dest pointing to $src.
+    # Helper: link the file $dest to $src. git replaces a file when it updates it,
+    # which leaves a hard link at the old version, so run as administrator this makes
+    # symlinks. Without, it makes hard links and renews them on every run: sshd's
+    # sessions can't follow symlinks created without administrator rights.
     function New-FileLink($dest, $src, $label) {
-        if (Test-Path -LiteralPath $dest) {
+        $existing = Get-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+        if ($existing.LinkType -eq 'SymbolicLink' -or ($existing -and (Test-LoadsRepoFile $dest $label))) {
             Print-Warning "Already exists, skipping: $dest"
             $script:skipped++
             return
         }
-        if ($DryRun) {
-            Print-Warning "`[DRY RUN`] Would link: $dest -> $src"
+        if ($existing -and -not (Test-RepoVersion $dest $label)) {
+            Print-Warning "Has content of its own, not linked: $dest (compare it with $src, then delete it to link it)"
+            $script:skipped++
             return
         }
+        $type = if (Test-IsAdmin) { 'SymbolicLink' } else { 'HardLink' }
+        if ($DryRun) {
+            Print-Warning "`[DRY RUN`] Would link: $dest -> $src ($type)"
+            return
+        }
+        $new = "$dest.dotfiles-new"
         try {
-            $escDest = [Management.Automation.WildcardPattern]::Escape($dest)
+            $escNew = [Management.Automation.WildcardPattern]::Escape($new)
             $escSrc = [Management.Automation.WildcardPattern]::Escape($src)
-            New-Item -ItemType HardLink -Path $escDest -Target $escSrc -ErrorAction Stop | Out-Null
+            New-Item -ItemType $type -Path $escNew -Target $escSrc -Force -ErrorAction Stop | Out-Null
+            Move-Item -LiteralPath $new -Destination $dest -Force -ErrorAction Stop
             Print-Success "Linked: $dest -> $src"
             $script:linked++
         }
         catch {
+            Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
             Print-Error "Failed to link ${label}: $($_.Exception.Message)"
             $script:failed++
         }
@@ -454,7 +508,7 @@ function Create-Symlinks {
             New-JunctionLink (Join-Path $DotfilesTarget $item.Name) $item.FullName $item.Name
         }
         else {
-            # Top-level file: hardlink into $HOME
+            # Top-level file: link into $HOME
             New-FileLink (Join-Path $DotfilesTarget $item.Name) $item.FullName $item.Name
         }
     }
@@ -2037,6 +2091,9 @@ function Invoke-Restore {
         @{ Manager = 'npm'; File = $NpmGlobalFile; Install = 'npm install -g' }
         @{ Manager = 'pipx'; File = $PipxPackagesFile; Install = 'pipx install' }
         @{ Manager = 'bun'; File = $BunPackagesFile; Install = 'bun add -g' }
+        # through pwsh, as Windows PowerShell keeps its modules elsewhere
+        @{ Manager = 'pwsh'; File = $PowerShellModulesFile
+           Install = 'pwsh -NoProfile -NonInteractive -Command Install-PSResource -TrustRepository -Name' }
     )
     foreach ($list in $globalPackageLists) {
         Install-PackageList -Manager $list.Manager -File $list.File -InstallCommand $list.Install

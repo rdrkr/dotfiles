@@ -19,6 +19,9 @@
 ---   home       the home directory
 ---   cli        the rex command-line tool, which runs scripts/rex-attach-window.lua
 ---   transport  how an app on this machine connects to the server
+---   last_directory  the file a new session's first shell takes its directory from
+---              (Set-RexStartDirectory in profile.ps1); nil where Rex itself uses the
+---              directory of the pane in use
 ---   queues     whether the app performs what an action queues in the window whose
 ---              key ran it. Rex for Windows does so in its first window, so there
 ---              keys that act on a window are bound straight to Rex's own actions
@@ -70,6 +73,7 @@ local platforms = {
       home = os.getenv("USERPROFILE"),
       cli = os.getenv("LOCALAPPDATA") .. "\\Superlogical\\Rex\\bin\\rex.exe",
       transport = "named_pipe",
+      last_directory = os.getenv("LOCALAPPDATA") .. "\\rex-last-directory.txt",
       queues = false,
       bar = function(server, command)
         return { "psmux", "-L", server, unpack(command) }
@@ -311,6 +315,20 @@ local function app_client(caller)
   return first
 end
 
+--- Records a pane's directory as the one the next new session starts in.
+--- @param block_id string|nil the pane; nothing happens when it's unknown
+local function remember_directory(block_id)
+  if not (platform.last_directory and block_id) then return end
+  local reported = rex.block.call(terminal, "pwd", { block_id = block_id })
+  local process = rex.block.call(terminal, "process", { block_id = block_id })
+  local path = reported and reported.pwd or process and process.foreground and process.foreground.cwd
+  local file = path and io.open(platform.last_directory, "wb")
+  if file then
+    file:write(path)
+    file:close()
+  end
+end
+
 --- cmd+n: a new window on the first session no window shows, else a new
 --- session in a new window. A shortcut recorded for cmd+n in Rex's settings
 --- takes precedence over this binding.
@@ -328,7 +346,7 @@ rex.action{
         break
       end
     end
-    if target then detached[target] = nil end
+    if target then detached[target] = nil else remember_directory(ctx.block_id) end
 
     -- The window is opened by a detached script (scripts/rex-attach-window.lua):
     -- the app answers this action's requests only after it returns, and queueing

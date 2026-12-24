@@ -53,7 +53,8 @@ $pathDirs = @(
     "$env:USERPROFILE\local\bin",
     "$env:USERPROFILE\.npm-global\bin",
     "$env:USERPROFILE\.antigravity\antigravity\bin",
-    "$env:USERPROFILE\.bun\bin"
+    "$env:USERPROFILE\.bun\bin",
+    "$env:USERPROFILE\.cargo\bin"
 )
 
 $currentPaths = $env:PATH -split ';'
@@ -122,6 +123,11 @@ function Expand-WinGetLinksPath {
 }
 
 if ($global:_OS -eq 'windows') { $env:PATH = Expand-WinGetLinksPath }
+
+# colors for file listings (nu, eza, fd), as in .zshrc; inherited by nested shells
+if (-not $env:LS_COLORS -and (Get-Command vivid -ErrorAction SilentlyContinue)) {
+    $env:LS_COLORS = & vivid generate ansi
+}
 
 # psmux
 # The PowerShell counterpart of the tmux block in .zshrc: docker-style random
@@ -378,6 +384,42 @@ function Restore-PsmuxAfterBoot {
     & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File $restore *> $null
 }
 
+function Test-RexAppLaunch {
+    <#
+    .SYNOPSIS
+        Returns whether the Rex app started this pwsh as a pane's shell.
+    .DESCRIPTION
+        The app passes a -Command that only wraps the prompt ($global:__rex_prompt).
+    .OUTPUTS
+        System.Boolean.
+    #>
+    $arguments = [Environment]::GetCommandLineArgs()
+    $env:TERM_PROGRAM -eq 'rex' -and $arguments[-1].StartsWith('$global:__rex_prompt = ')
+}
+
+function Set-RexStartDirectory {
+    <#
+    .SYNOPSIS
+        Moves the first shell of a new Rex session to the last used directory.
+    .DESCRIPTION
+        Rex for Windows opens tabs and splits in the directory of the pane they come
+        from, but new sessions in the home directory. The last used directory is the
+        one in $global:_RexLastDirectoryFile, written at every prompt and, for the
+        pane in use, by window_attach_or_new in .config/rex/init.lua.
+    #>
+    if (-not $env:REX_BLOCK -or -not (Test-RexAppLaunch) -or (Get-Location).Path -ne $HOME) { return }
+    if (-not (Test-Path -LiteralPath $global:_RexLastDirectoryFile)) { return }
+    $last = [IO.File]::ReadAllText($global:_RexLastDirectoryFile).Trim()
+    if (-not $last -or -not (Test-Path -LiteralPath $last -PathType Container)) { return }
+
+    # a tab or split opened from a pane in the home directory stays there
+    $view = & rex api call session.view -s $env:REX_BLOCK 2>$null | ConvertFrom-Json
+    if (@($view.windows.layers.blocks).Count -eq 1) { Set-Location -LiteralPath $last }
+}
+
+## File with the directory a new Rex session starts in (see Set-RexStartDirectory).
+$global:_RexLastDirectoryFile = Join-Path $env:LOCALAPPDATA 'rex-last-directory.txt'
+
 function Test-RexBarLaunch {
     <#
     .SYNOPSIS
@@ -385,17 +427,15 @@ function Test-RexBarLaunch {
         should get the psmux status bar.
     .DESCRIPTION
         False inside psmux, for `pwsh -Command`/`-File` runs (such as Rex
-        resuming a program), and when REX_NO_STATUSBAR is set. The Rex app starts
-        its interactive shells with a -Command too, which only wraps the prompt
-        ($global:__rex_prompt), so that one is let through.
+        resuming a program), and when REX_NO_STATUSBAR is set. The -Command of the
+        Rex app's own interactive shells is let through (see Test-RexAppLaunch).
     .OUTPUTS
         System.Boolean.
     #>
     if ($env:TERM_PROGRAM -ne 'rex' -or $env:TMUX -or $env:REX_NO_STATUSBAR) { return $false }
     if ($Host.Name -ne 'ConsoleHost' -or [Console]::IsInputRedirected) { return $false }
-    $arguments = @([Environment]::GetCommandLineArgs() | Select-Object -Skip 1)
-    if ($arguments.Count -and $arguments[-1].StartsWith('$global:__rex_prompt = ')) { return $true }
-    $command = $arguments |
+    if (Test-RexAppLaunch) { return $true }
+    $command = [Environment]::GetCommandLineArgs() | Select-Object -Skip 1 |
         Where-Object { $_ -match '^-(c|command|f|file|noni|noninteractive|encodedcommand|e|ec)$' }
     -not $command
 }
@@ -447,8 +487,8 @@ function Stop-RexEmptySession {
 function Start-RexTabIcon {
     <#
     .SYNOPSIS
-        Makes Rex's tab icon follow the program running inside the status bar's
-        psmux (see scripts/RexTabIcon.cs).
+        Makes Rex's tab icon, and the directory of new tabs, splits and windows,
+        follow the shell inside the status bar's psmux (see scripts/RexTabIcon.cs).
     .DESCRIPTION
         The class is compiled once per version of its source, as compiling takes
         about a second and much memory.
@@ -470,6 +510,7 @@ function Start-RexTabIcon {
     }
     Add-Type -LiteralPath $library -ErrorAction Stop
     [RexTabIcon]::$Role($env:REX_BLOCK)
+    if ($Role -eq 'Publish') { [RexTabIcon]::SetDirectory((Get-Location -PSProvider FileSystem).ProviderPath) }
 }
 
 ## `psmux -f` hands its config on through this variable, which the pane's shell
@@ -495,6 +536,7 @@ if ((Test-RexBarLaunch) -and
     try {
         $rexBarId = if ($env:REX_BLOCK) { $env:REX_BLOCK -replace '^block:' } else { $PID }
         try { Start-RexTabIcon Show } catch { }
+        try { Set-RexStartDirectory } catch { }
         $rexBarStart = Get-Date
         & psmux -L "rex-$rexBarId" -f $rexBarConfig new-session -s rex
         if ($LASTEXITCODE -eq 0 -and ((Get-Date) - $rexBarStart).TotalSeconds -gt 2) {
@@ -649,12 +691,20 @@ function Send-PaneNotification {
     [System.Diagnostics.Process]::Start($start).Dispose()
 }
 
+Set-Alias -Name notify -Value Send-PaneNotification
+
 function Invoke-Starship-PreCommand {
     <#
     .SYNOPSIS
-        Notifies when a command has finished. starship calls this before each prompt;
-        the counterpart of _notify_precmd in .zshrc.
+        Notifies when a command has finished, and records the directory in a Rex pane
+        (see Set-RexStartDirectory). starship calls this before each prompt; the
+        counterpart of _notify_precmd in .zshrc.
     #>
+    if (Test-RexBarPane) {
+        try {
+            [IO.File]::WriteAllText($global:_RexLastDirectoryFile, (Get-Location -PSProvider FileSystem).ProviderPath)
+        } catch { }
+    }
     $last = Get-History -Count 1
     $lastId = if ($last) { $last.Id } else { 0 }
     $seenId = $global:_NotifyLastId
@@ -715,6 +765,7 @@ function y {
 if (Test-Path Alias:ls) { Remove-Item Alias:ls -Force -ErrorAction SilentlyContinue }
 if (Get-Command nu -ErrorAction SilentlyContinue) {
     function l { nu -c "ls -a $($args -join ' ')" }
+    function which { nu -c "which $($args -join ' ')" }
 }
 
 if (Get-Command eza -ErrorAction SilentlyContinue) {
@@ -957,12 +1008,26 @@ function adb-remote {
 function cc { claude --dangerously-skip-permissions @args }
 function ccs { & "$env:USERPROFILE\dotfiles\scripts\ccswitch.ps1" @args }
 function ccl { ccs --list }
-function cc1 { ccs --switch-to 1; cc @args }
-function cc2 { ccs --switch-to 2; cc @args }
+function Start-ClaudeAs {
+    <#
+    .SYNOPSIS
+        Switches to an account and starts Claude Code, unless the switch failed.
+    .PARAMETER Account
+        The account, as `ccs --switch-to` takes it.
+    .PARAMETER ClaudeArgs
+        Arguments for Claude Code.
+    #>
+    param([Parameter(Mandatory)][string]$Account, [object[]]$ClaudeArgs = @())
+
+    & "$env:USERPROFILE\dotfiles\scripts\ccswitch.ps1" --switch-to $Account
+    if ($?) { cc @ClaudeArgs }
+}
+function cc1 { Start-ClaudeAs 1 $args }
+function cc2 { Start-ClaudeAs 2 $args }
 
 # cc3: GitHub Copilot (claude-opus-5.5) through a local copilot-proxy-api, switched like
 # an account: running sessions follow it too (see scripts\ccswitch.ps1)
-function cc3 { ccs --switch-to copilot; cc @args }
+function cc3 { Start-ClaudeAs copilot $args }
 # stop the background proxy started by cc3
 function cc3-stop {
     Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" |
@@ -1069,9 +1134,28 @@ if ($env:TMUX -and $env:PSMUX_SESSION) {
             if ($global:_PsmuxPwdFile) {
                 Set-Content -LiteralPath $global:_PsmuxPwdFile -Value $EventArgs.NewPath.Path -Encoding utf8
             }
+            if ('RexTabIcon' -as [type]) {
+                [RexTabIcon]::SetDirectory((Get-Location -PSProvider FileSystem).ProviderPath)
+            }
             & psmux refresh-client -S 2>$null | Out-Null
         } catch { }
     }
+}
+
+function Import-FzfTab {
+    <#
+    .SYNOPSIS
+        Loads PSFzf on first use, as loading it with the profile would slow down
+        every new shell.
+    .OUTPUTS
+        System.Boolean. Whether PSFzf is loaded.
+    #>
+    if (Get-Module PSFzf) { return $true }
+    try {
+        Import-Module PSFzf -Global -ErrorAction Stop
+        Set-PsFzfOption -TabContinuousTrigger '/'
+        $true
+    } catch { $false }
 }
 
 # Configure PSReadLine for better interactive experience (similar to zsh-autosuggestions/syntax-highlighting)
@@ -1101,8 +1185,11 @@ if (Get-Module PSReadLine) {
     # here is what actually stops the beeping on Tab.
     try { Set-PSReadLineOption -BellStyle None -ErrorAction Stop } catch { }
 
-    Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete
-    
+    # Completions in an fzf picker, the fzf-tab equivalent.
+    Set-PSReadLineKeyHandler -Key Tab -BriefDescription FzfTabCompletion -ScriptBlock {
+        if (Import-FzfTab) { Invoke-FzfTabCompletion } else { [Microsoft.PowerShell.PSConsoleReadLine]::MenuComplete() }
+    }
+
     # Word motions.
     #
     # .config/komorebi/komorebic-hotkeys.ahk rewrites Alt+Arrow to Ctrl+Arrow
@@ -1141,6 +1228,13 @@ if (Get-Module PSReadLine) {
     try {
         Set-PSReadLineOption -WordDelimiters ';:,.[]{}()/\|!?^&*-=+_''"`~@#$%<>–—―' -ErrorAction Stop
     } catch { }
+
+    # History, as in .zshrc: HISTSIZE, and hist_ignore_space.
+    Set-PSReadLineOption -MaximumHistoryCount 10000 -AddToHistoryHandler {
+        param([string]$line)
+        if ($line.StartsWith(' ')) { return $false }
+        [Microsoft.PowerShell.PSConsoleReadLine]::GetDefaultAddToHistoryOption($line)
+    }
 
     # History search
     Set-PSReadLineKeyHandler -Key UpArrow -Function HistorySearchBackward

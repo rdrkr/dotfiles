@@ -10,28 +10,39 @@ using System.Text;
 using System.Threading;
 
 /// <summary>
-/// Gives a Rex pane that runs inside the status bar's psmux the tab icon of the
-/// program running in it. The counterpart of .config/tmux/scripts/rex-leader.pl.
+/// Shows Rex the program and directory of a pane that runs inside the status bar's
+/// psmux, for its tab icon and for the directory of new tabs, splits and windows.
+/// The counterpart of .config/tmux/scripts/rex-leader.pl.
 /// </summary>
 /// <remarks>
-/// Rex takes the icon from argv[0] of the newest process on the pane's console.
-/// Under psmux that is always the psmux client, as programs run on a console of
-/// psmux's own. So the shell inside psmux publishes the name of what it runs, and
-/// the shell outside keeps an idle process with that name as argv[0] on the pane's
-/// console. Loaded by Start-RexTabIcon in profile.ps1.
+/// Rex takes both from the newest process on the pane's console: its argv[0] and its
+/// working directory. Under psmux that is always the psmux client, as programs run on
+/// a console of psmux's own, and psmux doesn't pass on directories that shells report.
+/// So the shell inside psmux publishes the name of what it runs and its directory, and
+/// the shell outside keeps an idle process with both on the pane's console. Loaded by
+/// Start-RexTabIcon in profile.ps1.
 /// </remarks>
 public static class RexTabIcon
 {
-    /// <summary>Time between two looks at the running or published program.</summary>
+    /// <summary>Time between two looks at the running program.</summary>
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
 
-    /// <summary>Size in bytes of the shared memory that holds the published name.</summary>
-    private const int Capacity = 256;
+    /// <summary>Size in bytes of the shared memory that holds what is published.</summary>
+    private const int Capacity = 4096;
 
     /// <summary>The shared memory of this pane, kept open for the process's lifetime.</summary>
     private static MemoryMappedFile shared;
 
-    /// <summary>Shows the published program, from the shell outside psmux.</summary>
+    /// <summary>Signalled when the content of <see cref="shared"/> has changed.</summary>
+    private static EventWaitHandle changed;
+
+    /// <summary>Guards <see cref="program"/>, <see cref="directory"/> and their publishing.</summary>
+    private static readonly object Gate = new object();
+
+    /// <summary>The program and directory this shell published last.</summary>
+    private static string program = "", directory = "";
+
+    /// <summary>Shows the published program and directory, from the shell outside psmux.</summary>
     /// <param name="pane">The ID of the Rex pane.</param>
     public static void Show(string pane)
     {
@@ -39,11 +50,13 @@ public static class RexTabIcon
         var shown = "";
         Run(pane, () =>
         {
-            var name = Read();
-            if (name.Length == 0 || name == shown) return;
+            changed.WaitOne();
+            var published = Read();
+            var parts = published.Split('\n');
+            if (parts.Length != 2 || parts[0].Length == 0 || published == shown) return;
             var previous = standIn;
-            standIn = StartStandIn(name);
-            shown = name;
+            standIn = StartStandIn(parts[0], Directory.Exists(parts[1]) ? parts[1] : null);
+            shown = published;
             if (previous != null) previous.Dispose();
         });
     }
@@ -57,29 +70,39 @@ public static class RexTabIcon
         {
             var console = ConsoleProcesses();
             // Published once unchanged for an interval, so short commands don't flicker.
-            if (console.SequenceEqual(last)) Write(ForegroundName(console));
+            if (console.SequenceEqual(last)) Update(ref program, ForegroundName(console));
             last = console;
+            Thread.Sleep(Interval);
         });
+    }
+
+    /// <summary>Publishes this shell's directory, from the shell inside psmux.</summary>
+    /// <param name="path">The full path of the directory.</param>
+    public static void SetDirectory(string path)
+    {
+        if (shared != null) Update(ref directory, path);
     }
 
     /// <summary>Opens the pane's shared memory and repeats a step on a background thread.</summary>
     /// <param name="pane">The ID of the Rex pane.</param>
-    /// <param name="step">The work to do every <see cref="Interval"/>.</param>
+    /// <param name="step">The work to repeat; it waits by itself for its next turn.</param>
     private static void Run(string pane, Action step)
     {
         if (shared != null) return;
-        shared = MemoryMappedFile.CreateOrOpen("Local\\rex-tab-icon-" + pane.Replace(':', '-'), Capacity);
+        var name = "Local\\rex-tab-icon-" + pane.Replace(':', '-');
+        changed = new EventWaitHandle(false, EventResetMode.AutoReset, name + "-changed");
+        shared = MemoryMappedFile.CreateOrOpen(name, Capacity);
         new Thread(() =>
         {
-            for (; ; Thread.Sleep(Interval))
+            while (true)
             {
-                try { step(); } catch (Exception) { /* only an icon: try again next time */ }
+                try { step(); } catch (Exception) { Thread.Sleep(Interval); }
             }
         }) { IsBackground = true, Name = "RexTabIcon" }.Start();
     }
 
-    /// <summary>Reads the published name.</summary>
-    /// <returns>The name, or an empty string before the first one.</returns>
+    /// <summary>Reads what is published.</summary>
+    /// <returns>The program and the directory on two lines, or an empty string.</returns>
     private static string Read()
     {
         var bytes = new byte[Capacity];
@@ -87,14 +110,22 @@ public static class RexTabIcon
         return Encoding.UTF8.GetString(bytes).TrimEnd('\0');
     }
 
-    /// <summary>Publishes a name.</summary>
-    /// <param name="name">The program's name.</param>
-    private static void Write(string name)
+    /// <summary>Changes the program or the directory and publishes both.</summary>
+    /// <param name="field">The one to change.</param>
+    /// <param name="value">Its new value.</param>
+    private static void Update(ref string field, string value)
     {
-        if (name == Read()) return;
-        var bytes = new byte[Capacity];
-        Encoding.UTF8.GetBytes(name, 0, Math.Min(name.Length, Capacity / 4), bytes, 0);
-        using (var view = shared.CreateViewAccessor()) view.WriteArray(0, bytes, 0, Capacity);
+        lock (Gate)
+        {
+            if (field == value) return;
+            field = value;
+            var text = Encoding.UTF8.GetBytes(program + "\n" + directory);
+            if (text.Length > Capacity) return;
+            var bytes = new byte[Capacity];
+            text.CopyTo(bytes, 0);
+            using (var view = shared.CreateViewAccessor()) view.WriteArray(0, bytes, 0, Capacity);
+            changed.Set();
+        }
     }
 
     /// <summary>Lists the processes on this process's console.</summary>
@@ -141,8 +172,9 @@ public static class RexTabIcon
 
     /// <summary>Starts an idle process on this console under another argv[0].</summary>
     /// <param name="name">The argv[0] to show.</param>
+    /// <param name="path">The working directory to show; this process's own when null.</param>
     /// <returns>What keeps it running: it ends when this is disposed or this process ends.</returns>
-    private static IDisposable StartStandIn(string name)
+    private static IDisposable StartStandIn(string name, string path)
     {
         var input = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable);
         using (var output = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable))
@@ -160,7 +192,7 @@ public static class RexTabIcon
             ProcessInformation process;
             if (!CreateProcessW(Path.Combine(Environment.SystemDirectory, "sort.exe"),
                     new StringBuilder("\"" + name + "\""), IntPtr.Zero, IntPtr.Zero, true,
-                    NewProcessGroup, IntPtr.Zero, Environment.SystemDirectory, ref startup, out process))
+                    NewProcessGroup, IntPtr.Zero, path, ref startup, out process))
             {
                 input.Dispose();
                 throw new Win32Exception();

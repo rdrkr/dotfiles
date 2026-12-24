@@ -9,6 +9,7 @@ AutoHotkey.AutoHotkey
 BrechtSanders.WinLibs.POSIX.UCRT
 BurntSushi.ripgrep.MSVC
 CatoNetworks.CatoClient
+charmbracelet.gum
 Cppcheck.Cppcheck
 Deskflow.Deskflow
 DEVCOM.JetBrainsMonoNerdFont
@@ -103,6 +104,7 @@ rsteube.Carapace
 Rustlang.rust-analyzer
 ScooterSoftware.BeyondCompare.4
 sharkdp.fd
+sharkdp.vivid
 Starship.Starship
 StrawberryPerl.StrawberryPerl
 sxyazi.yazi
