@@ -1154,6 +1154,10 @@ function Import-FzfTab {
     try {
         Import-Module PSFzf -Global -ErrorAction Stop
         Set-PsFzfOption -TabContinuousTrigger '/'
+        # carapace colors its descriptions, and ends completions with a space, which
+        # PSFzf would quote and adds by itself
+        $env:_PSFZF_FZF_DEFAULT_OPTS = "$env:FZF_DEFAULT_OPTS --ansi"
+        $env:CARAPACE_NOSPACE = '*'
         $true
     } catch { $false }
 }
