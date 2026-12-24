@@ -1149,30 +1149,41 @@ backup() {
 
   run_stow "backup"
 
-  if [ "$DRY_RUN" = false ]; then
+  # The repo's hooks only run on the system that owns it, so in WSL Windows commits.
+  if is_windows_repo; then
+    print_success "Changes are left for Windows to commit (install.ps1 backup or dotfiles-sync)."
+  elif [ "$DRY_RUN" = false ]; then
     # an automatic dotfiles-sync cycle must never run in the middle of this
     bash "${SCRIPT_DIR}/scripts/dotfiles-sync.sh" -C "$SCRIPT_DIR" with-lock bash "${SCRIPT_DIR}/install.sh" __commit-backup \
       || print_warning "Backup commit skipped (dotfiles-sync lock busy or git failed)."
   fi
 }
 
+##
+# Tells whether this is WSL working in the Windows clone of the repo
+# (~/dotfiles is then a link to /mnt/c/..., see Invoke-WslInstall in install.ps1).
+# Returns 0 when it is, 1 otherwise.
+##
+is_windows_repo() {
+  [ "$IS_WSL" = true ] && [[ "$(cd "$SCRIPT_DIR" && pwd -P)" == /mnt/* ]]
+}
+
 # --- Backup commit ---
 # Commits and pushes the backup; called through 'dotfiles-sync.sh with-lock'.
 # dotfiles-sync commits on its own, so there can be commits to push even when
-# the tree is clean.
+# the tree is clean. Returns 1 as soon as a git command fails.
 commit_backup() {
   local status unpushed
   status="$(git status --porcelain)"
   unpushed="$(git rev-list '@{u}..HEAD' 2>/dev/null || true)"
   if [ -n "$status" ]; then
     print_warning "Changes detected. Committing and pushing..."
-    run_command "git add ."
-    run_command "git commit -m 'chore(backup): automated backup of dotfiles changes'"
+    run_command "git add ." &&
+      run_command "git commit -m 'chore(backup): automated backup of dotfiles changes'" || return 1
   fi
   if [ -n "$status" ] || [ -n "$unpushed" ]; then
     [ -n "$status" ] || print_warning "Unpushed commits found. Pushing..."
-    run_command "git pull origin main --rebase"
-    run_command "git push origin main"
+    run_command "git pull origin main --rebase" && run_command "git push origin main" || return 1
     run_command "\"${SCRIPT_DIR}/scripts/notify.sh\" --title 'Dotfiles' --message 'Changes detected. dotfiles updated'"
     print_success "Changes committed and pushed."
   else

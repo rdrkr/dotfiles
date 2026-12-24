@@ -317,6 +317,21 @@ function Run-Command {
     }
 }
 
+function Invoke-RepoGit {
+    <#
+    .SYNOPSIS
+        Runs a git command in the dotfiles repo, or prints it in dry-run mode.
+        Throws when git fails.
+    .PARAMETER Arguments
+        The git command line, without "git".
+    #>
+    param([Parameter(Mandatory)][string]$Arguments)
+
+    $global:LASTEXITCODE = 0
+    Run-Command "git -C '$ScriptDir' $Arguments"
+    if ($LASTEXITCODE -ne 0) { throw "git $Arguments failed (exit code $LASTEXITCODE)" }
+}
+
 # --- Symlink Creation (stow alternative) ---
 function Get-StowIgnorePatterns {
     <#
@@ -2444,9 +2459,8 @@ function Invoke-Backup {
 
     Create-Symlinks
 
-    # Run install.sh backup inside WSL before committing from Windows.
-    # The WSL-side backup may produce its own commit+push in the cloned Linux
-    # repo; the Windows `git pull --rebase` below picks that up.
+    # Before the commit below, which includes what the WSL side changes: it works in
+    # this same clone and leaves committing to Windows.
     Invoke-WslInstall -Subcommand 'backup'
 
     if (-not $DryRun) {
@@ -2462,18 +2476,21 @@ function Invoke-Backup {
             $unpushed = git -C $ScriptDir rev-list '@{u}..HEAD' 2>$null
             if ($status) {
                 Print-Warning "Changes detected. Committing and pushing..."
-                Run-Command "git -C '$ScriptDir' add ."
-                Run-Command "git -C '$ScriptDir' commit -m 'chore(backup): automated backup of dotfiles changes'"
+                Invoke-RepoGit "add ."
+                Invoke-RepoGit "commit -m 'chore(backup): automated backup of dotfiles changes'"
             }
             if ($status -or $unpushed) {
                 if (-not $status) { Print-Warning "Unpushed commits found. Pushing..." }
-                Run-Command "git -C '$ScriptDir' pull origin main --rebase"
-                Run-Command "git -C '$ScriptDir' push origin main"
+                Invoke-RepoGit "pull origin main --rebase"
+                Invoke-RepoGit "push origin main"
                 Print-Success "Changes committed and pushed."
             }
             else {
                 Print-Success "No changes detected. Nothing to commit."
             }
+        }
+        catch {
+            Print-Error "Backup not committed and pushed: $($_.Exception.Message)"
         }
         finally {
             $lock.Dispose()
