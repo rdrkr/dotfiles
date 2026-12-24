@@ -538,7 +538,8 @@ if ($env:WT_SESSION -and
 ## Commands shorter than this don't notify: nobody has looked away yet, and a
 ## notification costs starting a process.
 $global:_NotifyMinSeconds = 1
-$global:_NotifyLastId = -1
+## History id of the last command seen at a prompt; null before the first prompt.
+$global:_NotifyLastId = $null
 
 function Send-PaneNotification {
     <#
@@ -579,8 +580,12 @@ function Invoke-Starship-PreCommand {
         the counterpart of _notify_precmd in .zshrc.
     #>
     $last = Get-History -Count 1
-    if (-not $last -or $last.Id -eq $global:_NotifyLastId) { return }
-    $global:_NotifyLastId = $last.Id
+    $lastId = if ($last) { $last.Id } else { 0 }
+    $seenId = $global:_NotifyLastId
+    $global:_NotifyLastId = $lastId
+    # What is in the history at the first prompt wasn't typed: psmux starts its
+    # panes with pwsh -NoExit -Command <setup script>, which PowerShell records.
+    if ($null -eq $seenId -or $lastId -eq $seenId) { return }
     if (($last.EndExecutionTime - $last.StartExecutionTime).TotalSeconds -lt $global:_NotifyMinSeconds) { return }
     try { Send-PaneNotification 'Command Finished' $last.CommandLine } catch { }
 }

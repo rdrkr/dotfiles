@@ -173,6 +173,11 @@ $xml = [xml]($script:Calls[-1].Substring(6))
 Assert-That 'writes valid XML with the text intact' ($xml.toast.visual.binding.text[2] -eq 'a <b> & "c" [0m')
 Assert-That 'names the session and project' ($xml.toast.visual.binding.text[1] -eq "calm-otter $([char]0xB7) proj")
 Assert-That 'opens the pane when clicked' ($xml.toast.activationType -eq 'protocol' -and (ConvertFrom-PaneUri $xml.toast.launch).Fields.pane -eq '%4')
+$Message = "one`r`n  two " + 'x' * 5000
+Set-Scene
+Invoke-Notify
+$text = ([xml]($script:Calls[-1].Substring(6))).toast.visual.binding.text[-1]
+Assert-That 'shortens a long text to one line' ($text.Length -le 200 -and $text.StartsWith('one two x') -and $text.EndsWith('...'))
 Set-Scene
 Invoke-Notify
 Assert-That 'notifies without a link outside a pane' ($script:Calls.Count -eq 1 -and $script:Calls[0] -notmatch 'launch=')

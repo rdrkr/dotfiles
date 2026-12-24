@@ -55,6 +55,9 @@ Set-StrictMode -Version Latest
 ## URI scheme that a clicked notification opens.
 $script:SCHEME = 'dotfiles-notify'
 
+## Longest text a toast is given; Windows shows about four lines.
+$script:MAX_TEXT = 200
+
 ## App the notifications are shown as: Windows PowerShell, which is always
 ## registered. An unregistered id shows nothing.
 $script:APP_ID = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
@@ -494,6 +497,22 @@ function Register-PaneUri {
     Set-ItemProperty -LiteralPath "$root\shell\open\command" -Name '(default)' -Value $command
 }
 
+function Get-ShortText {
+    <#
+    .SYNOPSIS
+        Puts a text on one line and shortens it to what a toast can show.
+    .PARAMETER Text
+        The text.
+    .OUTPUTS
+        System.String.
+    #>
+    param([string]$Text)
+
+    $line = ($Text -replace '\s+', ' ').Trim()
+    if ($line.Length -le $script:MAX_TEXT) { return $line }
+    return $line.Substring(0, $script:MAX_TEXT - 3).TrimEnd() + '...'
+}
+
 function Get-ToastXml {
     <#
     .SYNOPSIS
@@ -564,7 +583,7 @@ function Invoke-Notify {
     $icon = if ($AppIcon -and (Test-Path -LiteralPath $AppIcon)) { (Resolve-Path -LiteralPath $AppIcon).ProviderPath }
     $heading = if ($Title) { $Title } else { 'Notification' }
 
-    Show-Toast -Xml (Get-ToastXml -Line $heading, $context, $Message -Icon $icon -Uri $uri) -Key $uri -TimeoutSeconds $TimeoutSeconds
+    Show-Toast -Xml (Get-ToastXml -Line $heading, $context, (Get-ShortText $Message) -Icon $icon -Uri $uri) -Key $uri -TimeoutSeconds $TimeoutSeconds
 }
 
 function Invoke-Activate {
