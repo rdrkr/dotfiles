@@ -244,7 +244,7 @@ end
 -- * cmd+n opens a window on the first session no window shows, or a new one.
 -- * cmd+w closes the window; its session keeps running, ready for cmd+n.
 -- * Exiting a session's last shell ends the session and closes its window
---   (_rex_close_window_on_last_exit in .zshrc; Rex for Windows does so itself).
+--   (_rex_close_window_on_last_exit in .zshrc, Stop-RexEmptySession in profile.ps1).
 --
 -- Rex doesn't say which sessions a window shows. A session counts as not
 -- shown when none of its panes was ever claimed by a client (no window

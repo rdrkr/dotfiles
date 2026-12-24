@@ -8,7 +8,8 @@
  * Usage: bar-actions.ahk <action>, where <action> is a key of `ACTIONS`. Runs
  * until the surface closes or loses focus, then prints its window handle.
  *
- * Usage: bar-actions.ahk close <handle> closes that window if it is still open.
+ * Usage: bar-actions.ahk <command> <argument>, where <command> is a key of
+ * `COMMANDS`. Exits with 0 on success.
  *
  * Shortcuts are sent from AutoHotkey rather than from the widget because
  * komorebic-hotkeys.ahk remaps most Win chords (Win+N becomes Ctrl+N, ...), and
@@ -24,17 +25,21 @@ ACTIONS := Map(
 	"wifi", () => Run("ms-availablenetworks:"),
 	"sound", () => Send("#^v"),
 	"bluetooth", () => Run("ms-settings:bluetooth"),
-	"battery", () => Run("ms-settings:powersleep"),
+	"power-settings", () => Run("ms-settings:powersleep"),
 	"network", () => Run("ms-settings:network-status"),
 	"weather", () => Send("#w"),
 	"language", ShowLanguageMenu
 )
 
+/** Command name -> function that takes the argument and returns the exit code. */
+COMMANDS := Map(
+	"close", CloseSurface,
+	"power-mode", SetPowerMode
+)
+
 action := A_Args.Length ? A_Args[1] : ""
-if (action = "close" && A_Args.Length = 2) {
-	CloseSurface(Integer(A_Args[2]))
-	ExitApp(0)
-}
+if (A_Args.Length = 2 && COMMANDS.Has(action))
+	ExitApp(COMMANDS[action](A_Args[2]))
 if !ACTIONS.Has(action)
 	ExitApp(1)
 ACTIONS[action]()
@@ -62,11 +67,29 @@ WaitForSurface() {
 /**
  * Closes a Settings window. Flyouts are left alone: they close by themselves when
  * they lose focus, and their windows belong to the Windows shell.
- * @param {Integer} hwnd - Window handle printed by an earlier run.
+ * @param {String} hwnd - Window handle printed by an earlier run.
+ * @returns {Integer} 0.
  */
 CloseSurface(hwnd) {
 	if WinExist("ahk_id " hwnd " ahk_class ApplicationFrameWindow")
 		WinClose()
+	return 0
+}
+
+/**
+ * Sets the Windows power mode for the power source in use. Windows keeps one mode
+ * for external power and one for battery.
+ * @param {String} mode - GUID of the mode, without braces.
+ * @returns {Integer} 0 on success, otherwise the Windows error code.
+ */
+SetPowerMode(mode) {
+	guid := Buffer(16)
+	if error := DllCall("ole32\CLSIDFromString", "WStr", "{" mode "}", "Ptr", guid, "Int")
+		return error
+	status := Buffer(12, 0)   ; SYSTEM_POWER_STATUS, whose first byte is 0 on battery
+	DllCall("GetSystemPowerStatus", "Ptr", status)
+	source := NumGet(status, 0, "UChar") = 0 ? "DC" : "AC"
+	return DllCall("powrprof\PowerSetUserConfigured" source "PowerMode", "Ptr", guid, "UInt")
 }
 
 /**

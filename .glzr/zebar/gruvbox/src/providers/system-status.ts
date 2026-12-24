@@ -17,6 +17,8 @@ interface StatusLine {
   wifi: WifiStatus | null;
   /** Bluetooth radio, null if unreadable. */
   bluetooth: BluetoothStatus | null;
+  /** GUID of the Windows power mode, null if unreadable. */
+  powerMode: string | null;
 }
 
 /** Wi-Fi connection state. */
@@ -35,7 +37,7 @@ export interface BluetoothStatus {
   devices: string[];
 }
 
-/** Network and Bluetooth status shown in the bar. */
+/** Network, Bluetooth and power mode status shown in the bar. */
 export interface SystemStatus {
   /** Download speed in bytes per second. */
   downloadSpeed: number;
@@ -45,6 +47,8 @@ export interface SystemStatus {
   wifi: WifiStatus | null;
   /** Bluetooth radio, null if unreadable. */
   bluetooth: BluetoothStatus | null;
+  /** GUID of the Windows power mode, null if unreadable. */
+  powerMode: string | null;
 }
 
 /**
@@ -87,6 +91,7 @@ export function watchSystemStatus(
         uploadSpeed: speedBetween(line.sent, previous?.line.sent, elapsedMs),
         wifi: line.wifi,
         bluetooth: line.bluetooth,
+        powerMode: line.powerMode,
       });
       previous = { line, at };
     } catch (e) {

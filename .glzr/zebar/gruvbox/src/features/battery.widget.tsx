@@ -1,7 +1,16 @@
-import { Show } from "solid-js";
+import { createEffect, createSignal, Show } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { BatteryOutput } from "zebar";
 import { MenuBarItem } from "@components/menu-bar-item.component";
-import { runBarAction } from "@providers/bar-actions";
+import { togglePopup } from "@components/popup-menu";
+import {
+  CURRENT_POWER_MODE_KEY,
+  POWER_MODE_MENU,
+  POWER_MODES,
+  PowerMenuChoice,
+  powerModeMenuSize,
+} from "@components/power-modes";
+import { openSurface, setPowerMode } from "@providers/bar-actions";
 import { useProviders } from "@providers/index";
 
 /** Width of the battery icon's fill at 100%, in SVG units. */
@@ -30,10 +39,37 @@ function formatDuration(ms: number): string {
 
 /**
  * Battery charge, with a bolt over the icon while charging and a plug when full
- * on external power. Opens the power settings.
+ * on external power, next to the icon of the current power mode. Opens a menu to
+ * choose the power mode.
  */
 export function BatteryWidget() {
   const providers = useProviders();
+  const [modeId, setModeId] = createSignal<string | null>(null);
+  const mode = () => POWER_MODES.find(({ id }) => id === modeId());
+
+  createEffect(() => setModeId(providers.system?.powerMode ?? null));
+
+  /** Opens the menu, or closes it if it is open. */
+  function toggleMenu(item: HTMLElement) {
+    localStorage.setItem(CURRENT_POWER_MODE_KEY, modeId() ?? "");
+    return togglePopup(POWER_MODE_MENU.name, item, powerModeMenuSize(), applyChoice);
+  }
+
+  /** Carries out what was chosen in the menu. */
+  async function applyChoice(choice: PowerMenuChoice) {
+    try {
+      if (choice === "settings") {
+        await openSurface("power-settings");
+        return;
+      }
+      await setPowerMode(choice.modeId);
+      // The next status line can be seconds away.
+      setModeId(choice.modeId);
+    } catch (e) {
+      console.error("[Battery] power menu choice failed:", e);
+    }
+  }
+
   const charge = () => Math.round(providers.battery?.chargePercent ?? 0);
   const power = () => {
     const state = providers.battery?.state;
@@ -44,6 +80,7 @@ export function BatteryWidget() {
     return [
       `Battery: ${charge()}%`,
       power()?.text,
+      mode()?.name,
       timeTillFull && `${formatDuration(timeTillFull)} until full`,
       timeTillEmpty && `${formatDuration(timeTillEmpty)} remaining`,
     ]
@@ -53,7 +90,13 @@ export function BatteryWidget() {
 
   return (
     <Show when={providers.battery}>
-      <MenuBarItem label={label()} onActivate={() => runBarAction("battery")}>
+      <MenuBarItem
+        label={label()}
+        onActivate={({ currentTarget }) => void toggleMenu(currentTarget)}
+      >
+        <Show when={mode()}>
+          {(current) => <Dynamic component={current().icon} class="w-3.5 h-3.5" />}
+        </Show>
         <svg viewBox="0 0 26 13" class="w-[26px] h-[13px]" aria-hidden="true">
           <rect
             x="0.5" y="0.5" width="22" height="12" rx="3.5"

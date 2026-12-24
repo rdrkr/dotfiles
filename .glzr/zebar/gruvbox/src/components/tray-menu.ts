@@ -1,23 +1,16 @@
 import { SystrayIcon } from "zebar";
+import { PopupSize } from "@components/popup-menu";
 
-/** Size of the tray menu, in pixels. */
+/** Layout of the tray menu, in pixels. */
 export const TRAY_MENU = {
+  /** Widget name in `zpack.json`. */
+  name: "tray-menu",
   /** Number of icons per row. */
   columns: 5,
   /** Width and height of one icon's cell. */
   cellSize: 38,
   /** Space around the cells, including the border. */
   padding: 7,
-  /** Distance from the top of the screen. */
-  top: 44,
-} as const;
-
-/** Events exchanged between the bar and the menu, which is its own window. */
-export const TRAY_MENU_EVENTS = {
-  /** Sent by the bar to close the menu. */
-  close: "tray-menu:close",
-  /** Sent by the menu when it closes. */
-  closed: "tray-menu:closed",
 } as const;
 
 /** IDs of the Windows tray icons that have their own item in the bar. */
@@ -41,7 +34,7 @@ export function trayApps(icons: SystrayIcon[] | undefined): SystrayIcon[] {
  * Computes the size of the tray menu.
  * @param appCount - Number of apps to show.
  */
-export function trayMenuSize(appCount: number) {
+export function trayMenuSize(appCount: number): PopupSize {
   const { columns, cellSize, padding } = TRAY_MENU;
   const rows = Math.max(1, Math.ceil(appCount / columns));
   return {

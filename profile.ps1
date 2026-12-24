@@ -413,9 +413,71 @@ function Test-RexBarPane {
     $env:TMUX -match '^[^,]*/rex-[^/,]+,'
 }
 
+function Stop-RexEmptySession {
+    <#
+    .SYNOPSIS
+        Ends the Rex session when its last shell exits.
+    .DESCRIPTION
+        The counterpart of _rex_close_window_on_last_exit in .zshrc. Rex for
+        Windows ends the session itself, but only one shown in its own window:
+        otherwise, such as on a phone, Rex keeps the session, empty. The session
+        is ended in the background, as this pane still exists while its shell runs,
+        and through WMI, as Rex ends all processes the pane started along with it.
+    #>
+    if (-not $env:REX_BLOCK -or -not (Get-Command rex -ErrorAction SilentlyContinue)) { return }
+
+    # not $env:REX_SESSION: the pane may have moved to another session since
+    $view = & rex api call session.view -s $env:REX_BLOCK 2>$null | ConvertFrom-Json
+    $blocks = @($view.windows.layers.blocks)
+    if ($blocks.Count -ne 1 -or $blocks[0].block_id -ne $env:REX_BLOCK) { return }
+
+    $script = Join-Path $env:USERPROFILE 'dotfiles\scripts\rex-end-session.lua'
+    # not Invoke-CimMethod: its module can't be loaded while PowerShell exits
+    $cim = [Microsoft.Management.Infrastructure.CimSession]::Create([NullString]::Value)
+    $hidden = [CimInstance]::new($cim.GetClass('root/cimv2', 'Win32_ProcessStartup'))
+    $hidden.CimInstanceProperties['ShowWindow'].Value = [uint16]0
+    $arguments = [Microsoft.Management.Infrastructure.CimMethodParametersCollection]::new()
+    $arguments.Add([Microsoft.Management.Infrastructure.CimMethodParameter]::Create(
+        'CommandLine', "`"$((Get-Command rex).Source)`" do `"$script`" session_id=$($view.session_id)", 'In'))
+    $arguments.Add([Microsoft.Management.Infrastructure.CimMethodParameter]::Create(
+        'ProcessStartupInformation', $hidden, 'In'))
+    $null = $cim.InvokeMethod('root/cimv2', 'Win32_Process', 'Create', $arguments)
+}
+
+function Start-RexTabIcon {
+    <#
+    .SYNOPSIS
+        Makes Rex's tab icon follow the program running inside the status bar's
+        psmux (see scripts/RexTabIcon.cs).
+    .DESCRIPTION
+        The class is compiled once per version of its source, as compiling takes
+        about a second and much memory.
+    .PARAMETER Role
+        Show in the shell outside psmux, Publish in the one inside.
+    #>
+    param([Parameter(Mandatory)][ValidateSet('Show', 'Publish')][string]$Role)
+
+    if (-not $env:REX_BLOCK) { return }
+    $source = Get-Item -LiteralPath (Join-Path $env:USERPROFILE 'dotfiles\scripts\RexTabIcon.cs') -ErrorAction Stop
+    $folder = Join-Path $env:LOCALAPPDATA 'rex-tab-icon'
+    $library = Join-Path $folder "RexTabIcon-$($source.LastWriteTimeUtc.Ticks).dll"
+    if (-not (Test-Path -LiteralPath $library)) {
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        # moved into place, so that another new shell never loads half a file
+        $partial = Join-Path $folder "$PID.dll"
+        Add-Type -Path $source.FullName -OutputAssembly $partial -ErrorAction Stop
+        Move-Item -LiteralPath $partial -Destination $library -Force
+    }
+    Add-Type -LiteralPath $library -ErrorAction Stop
+    [RexTabIcon]::$Role($env:REX_BLOCK)
+}
+
 ## `psmux -f` hands its config on through this variable, which the pane's shell
 ## inherits; left set, any psmux started from here would load the bar's config.
-if (Test-RexBarPane) { Remove-Item Env:PSMUX_CONFIG_FILE -ErrorAction SilentlyContinue }
+if (Test-RexBarPane) {
+    Remove-Item Env:PSMUX_CONFIG_FILE -ErrorAction SilentlyContinue
+    try { Start-RexTabIcon Publish } catch { }
+}
 
 ## auto-start psmux in new Rex panes, only as a status bar: Rex manages windows,
 ## panes and sessions itself (see .config/psmux/rex.conf). The counterpart of the
@@ -432,9 +494,11 @@ if ((Test-RexBarLaunch) -and
 
     try {
         $rexBarId = if ($env:REX_BLOCK) { $env:REX_BLOCK -replace '^block:' } else { $PID }
+        try { Start-RexTabIcon Show } catch { }
         $rexBarStart = Get-Date
         & psmux -L "rex-$rexBarId" -f $rexBarConfig new-session -s rex
         if ($LASTEXITCODE -eq 0 -and ((Get-Date) - $rexBarStart).TotalSeconds -gt 2) {
+            try { Stop-RexEmptySession } catch { }
             [Environment]::Exit(0)
         }
         Write-Warning "rex status bar skipped: psmux ended early (exit code $LASTEXITCODE)"
@@ -444,6 +508,14 @@ if ((Test-RexBarLaunch) -and
     }
 }
 Remove-Variable rexBarConfig, rexBarId, rexBarStart -ErrorAction SilentlyContinue
+
+## a Rex pane without the status bar, such as one that resumed a program
+if ($env:TERM_PROGRAM -eq 'rex' -and -not $env:TMUX -and $Host.Name -eq 'ConsoleHost' -and
+    -not [Console]::IsInputRedirected) {
+    $null = Register-EngineEvent -SourceIdentifier PowerShell.Exiting -SupportEvent -Action {
+        try { Stop-RexEmptySession } catch { }
+    }
+}
 
 ## over ssh or mosh, ask which psmux session to attach to (or start a new one),
 ## as .zshrc does for tmux on macOS. Leaving psmux ends the connection, like

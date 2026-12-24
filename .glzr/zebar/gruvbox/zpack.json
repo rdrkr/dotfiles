@@ -37,7 +37,7 @@
           },
           {
             "program": "cmd",
-            "argsRegex": "^/d /c %LOCALAPPDATA%\\\\Programs\\\\AutoHotkey\\\\v2\\\\AutoHotkey64\\.exe bar-actions\\.ahk ([a-z-]+|close \\d+)$"
+            "argsRegex": "^/d /c %LOCALAPPDATA%\\\\Programs\\\\AutoHotkey\\\\v2\\\\AutoHotkey64\\.exe bar-actions\\.ahk ([a-z-]+|close \\d+|power-mode [0-9a-f-]{36})$"
           },
           {
             "program": "komorebic",
@@ -67,6 +67,26 @@
     {
       "name": "tray-menu",
       "htmlPath": "./dist/src/widgets/tray-menu/index.html",
+      "zOrder": "top_most",
+      "shownInTaskbar": false,
+      "focused": true,
+      "resizable": false,
+      "transparent": true,
+      "includeFiles": [
+        "dist/**/*"
+      ],
+      "caching": {
+        "defaultDuration": 604800,
+        "rules": []
+      },
+      "privileges": {
+        "shellCommands": []
+      },
+      "presets": []
+    },
+    {
+      "name": "power-mode-menu",
+      "htmlPath": "./dist/src/widgets/power-mode-menu/index.html",
       "zOrder": "top_most",
       "shownInTaskbar": false,
       "focused": true,

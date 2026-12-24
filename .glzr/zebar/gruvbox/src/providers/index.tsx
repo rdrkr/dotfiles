@@ -23,12 +23,12 @@ export const providers = zebar.createProviderGroup({
 
 /**
  * Combined provider output type: the system provider group outputs plus the
- * window manager's state and the network and Bluetooth status.
+ * window manager's state and the network, Bluetooth and power mode status.
  */
 export type Providers = Partial<typeof providers.outputMap> & {
   /** Komorebi's monitors and workspaces. */
   komorebi?: zebar.KomorebiOutput;
-  /** Network speed, Wi-Fi and Bluetooth. */
+  /** Network speed, Wi-Fi, Bluetooth and power mode. */
   system?: SystemStatus;
 };
 

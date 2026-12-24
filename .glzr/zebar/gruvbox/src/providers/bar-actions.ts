@@ -9,7 +9,7 @@ export type BarAction =
   | "wifi"
   | "sound"
   | "bluetooth"
-  | "battery"
+  | "power-settings"
   | "network"
   | "weather"
   | "language";
@@ -29,14 +29,24 @@ export function scriptsDirectory(): string {
 /**
  * Runs `scripts/bar-actions.ahk` until it ends.
  * @param args - Arguments for the script.
- * @returns What the script printed.
+ * @returns Its exit code and what it printed.
  */
-async function runScript(...args: string[]): Promise<string> {
-  const { stdout } = await shellExec(
+function runScript(...args: string[]) {
+  return shellExec(
     "cmd",
     ["/d", "/c", AUTOHOTKEY, "bar-actions.ahk", ...args],
     { cwd: scriptsDirectory() },
   );
+}
+
+/**
+ * Opens a native Windows surface.
+ * @param action - Surface to open.
+ * @returns Promise that resolves when the surface closes or loses focus, with
+ * its window handle or "" if unknown.
+ */
+export async function openSurface(action: BarAction): Promise<string> {
+  const { stdout } = await runScript(action);
   return stdout.trim();
 }
 
@@ -48,10 +58,20 @@ async function runScript(...args: string[]): Promise<string> {
 export function runBarAction(action: BarAction): Promise<void> {
   return toggleSurface(
     action,
-    () => runScript(action),
+    () => openSurface(action),
     async (closed) => {
       const windowHandle = await closed;
       if (windowHandle) await runScript("close", windowHandle);
     },
   );
+}
+
+/**
+ * Sets the Windows power mode for the power source in use.
+ * @param modeId - GUID of the mode.
+ * @throws If Windows refuses the mode.
+ */
+export async function setPowerMode(modeId: string): Promise<void> {
+  const { code } = await runScript("power-mode", modeId);
+  if (code !== 0) throw new Error(`Setting power mode ${modeId} failed: ${code}`);
 }

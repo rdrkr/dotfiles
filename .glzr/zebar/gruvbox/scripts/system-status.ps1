@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Streams network and Bluetooth status to the menu bar.
+Streams network, Bluetooth and power mode status to the menu bar.
 
 .DESCRIPTION
 Writes one compact JSON object per line to stdout every -IntervalMs:
@@ -10,6 +10,7 @@ Writes one compact JSON object per line to stdout every -IntervalMs:
   wifi.bars            signal strength from 0 to 5
   bluetooth.on         whether the Bluetooth radio is on, null without a radio
   bluetooth.devices    names of the connected devices
+  powerMode            GUID of the power mode for the power source in use
 
 One resident process replaces starting PowerShell on every poll. It ends when
 the bar that started it does.
@@ -20,7 +21,11 @@ Delay between two status lines, in milliseconds.
 param([int]$IntervalMs = 3000)
 
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
+Add-Type -AssemblyName System.Runtime.WindowsRuntime, System.Windows.Forms
+Add-Type -Namespace Native -Name Power -MemberDefinition @'
+[DllImport("powrprof.dll")] public static extern uint PowerGetUserConfiguredACPowerMode(out System.Guid mode);
+[DllImport("powrprof.dll")] public static extern uint PowerGetUserConfiguredDCPowerMode(out System.Guid mode);
+'@
 
 # Windows PowerShell only resolves WinRT types that were named with their
 # assembly once.
@@ -101,6 +106,18 @@ function Get-Bluetooth {
 
 <#
 .SYNOPSIS
+Reads the GUID of the power mode chosen for the power source in use.
+#>
+function Get-PowerMode {
+    $mode = [guid]::Empty
+    $onBattery = [System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -eq 'Offline'
+    $result = if ($onBattery) { [Native.Power]::PowerGetUserConfiguredDCPowerMode([ref]$mode) }
+        else { [Native.Power]::PowerGetUserConfiguredACPowerMode([ref]$mode) }
+    if ($result -eq 0) { "$mode" }
+}
+
+<#
+.SYNOPSIS
 Runs a status reader, returning $null when it fails (e.g. during a resume from
 sleep) so one source cannot stop the stream.
 #>
@@ -118,6 +135,7 @@ while ($parent -and -not $parent.HasExited) {
         sent      = $traffic.sent
         wifi      = Read-Status { Get-Wifi }
         bluetooth = Read-Status { Get-Bluetooth }
+        powerMode = Read-Status { Get-PowerMode }
     }
     [Console]::Out.WriteLine(($status | ConvertTo-Json -Compress -Depth 4))
     Start-Sleep -Milliseconds $IntervalMs
