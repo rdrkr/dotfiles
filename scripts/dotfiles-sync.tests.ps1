@@ -474,6 +474,44 @@ try {
     $r = Invoke-AutoA; $r = Invoke-AutoB; $r = Invoke-AutoA
     Assert-That ((Compare-Repos) -eq '') 'repos converge again' ((Compare-Repos) + "`n" + $r.Out)
 
+    Write-Host "`n[a change to a file that differs on both sides can be imported by hand]"
+    $lines = 1..20 | ForEach-Object { "line $_" }
+    $drift = { param([hashtable]$Changes) (1..20 | ForEach-Object { $Changes[$_] ?? $lines[$_ - 1] }) -join "`n" | ForEach-Object { "$_`n" } }
+    Set-RepoFile $script:RepoA 'drift.txt' (& $drift @{})
+    Set-RepoFile $script:RepoB 'drift.txt' (& $drift @{ 8 = 'work 8' })
+    foreach ($repo in $script:RepoA, $script:RepoB) {
+        $null = Invoke-TestGit $repo add -A
+        $null = Invoke-TestGit $repo commit -q -m 'drift'
+    }
+    $r = Invoke-A baseline
+    $r = Invoke-B baseline
+    Set-RepoFile $script:RepoA 'drift.txt' (& $drift @{ 5 = 'personal 5' })
+    $r = Invoke-AutoA
+    $r = Invoke-AutoB
+    Assert-That ((Get-StateText $script:RepoB 'last-run') -match ' held ') 'auto still holds it' $r.Out
+    $out = "y`n" | & pwsh -NoProfile -File $script:Ps1 -C $script:RepoB import 2>&1 | Out-String
+    Assert-That ((Get-Content (Join-Path $script:RepoB 'drift.txt') -Raw) -eq (& $drift @{ 5 = 'personal 5'; 8 = 'work 8' })) 'import fits it in between other lines' $out
+    Assert-That (-not (Invoke-TestGit $script:RepoB status --porcelain)) 'and commits it' $out
+
+    Set-RepoFile $script:RepoA 'drift.txt' (& $drift @{ 5 = 'personal 5'; 8 = 'personal 8'; 20 = 'personal 20' })
+    $r = Invoke-AutoA
+    $r = Invoke-AutoB
+    $out = "y`n" | & pwsh -NoProfile -File $script:Ps1 -C $script:RepoB import 2>&1 | Out-String
+    Assert-That ((Get-Content (Join-Path $script:RepoB 'drift.txt') -Raw) -eq (& $drift @{ 5 = 'personal 5'; 8 = 'work 8'; 20 = 'personal 20' })) 'import applies the part that fits' $out
+    Assert-That (Test-Path (Join-Path $script:RepoB 'drift.txt.rej')) 'and leaves the rest in a .rej file' $out
+    $r = Invoke-AutoB
+    Assert-That (Test-Path (Join-Path $script:RepoB '.git\dotfiles-sync\resolving')) 'auto waits until that is resolved' $r.Out
+    Remove-Item -LiteralPath (Join-Path $script:RepoB 'drift.txt.rej')
+    Set-RepoFile $script:RepoB 'drift.txt' (Get-Content (Join-Path $script:RepoA 'drift.txt') -Raw)
+    $null = Invoke-TestGit $script:RepoB add -A
+    $message = [regex]::Match($out, 'commit -m "(.+?)"').Groups[1].Value
+    $null = Invoke-TestGit $script:RepoB commit -q -m $message
+    $r = Invoke-AutoB
+    $out = '' | & pwsh -NoProfile -File $script:Ps1 -C $script:RepoB import 2>&1 | Out-String
+    Assert-That (@(Get-ChildItem (Join-Path $script:RepoB '.git\dotfiles-sync\inbox\held') -File).Count -eq 0) 'after which the hold is cleared' $out
+    $r = Invoke-AutoB; $r = Invoke-AutoA
+    Assert-That ((Compare-Repos) -eq '') 'and the repos are the same' ((Compare-Repos) + "`n" + $r.Out)
+
     Write-Host "`n[baseline recovery after a rebase rewrote last-export]"
     Set-RepoFile $script:RepoB 'rebase-1.txt' "one`n"
     $r = Invoke-AutoB                      # exports; last-export = this commit

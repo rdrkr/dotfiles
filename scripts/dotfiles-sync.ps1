@@ -1316,11 +1316,26 @@ function Import-SyncPatch {
                 elseif ($answer -match '^[yY]$') {
                     & git -C $script:Repo apply --3way --index --whitespace=nowarn @opts $body 2>&1 |
                         ForEach-Object { Write-Host ([string]$_) }
-                    if ($LASTEXITCODE -ne 0) {
-                        if ((Test-Git @('diff', '--quiet')) -and (Test-Git @('diff', '--cached', '--quiet'))) {
-                            Write-Info 'this change does not apply here (the files differ too much); answer n to skip it'
-                            continue
+                    $applied = $LASTEXITCODE -eq 0
+                    # git merges only with the version the change was made on, which this
+                    # repo lacks when the file differs on both sides, and then changes nothing
+                    if (-not $applied -and (Test-Git @('diff', '--quiet')) -and (Test-Git @('diff', '--cached', '--quiet'))) {
+                        $applied = Test-Git (@('apply', '--index', '--whitespace=nowarn', '-C1') + $opts + $body)
+                        if ($applied) {
+                            Write-Info 'applied, although the lines around it differ here: check the commit'
                         }
+                        else {
+                            $null = Test-Git (@('apply', '--index', '--whitespace=nowarn', '--reject') + $opts + $body)
+                            if (-not (Invoke-Git -GitArgs @('status', '--porcelain'))) {
+                                Write-Info 'this change does not apply here (the files differ too much); answer n to skip it'
+                                continue
+                            }
+                            Write-Info 'the parts that do not fit are in the .rej files next to these files; add them by hand and delete the .rej files:'
+                            Invoke-Git -GitArgs @('ls-files', '--others') | Where-Object { $_ -match '\.rej$' } |
+                                ForEach-Object { Write-Info "  $($_ -replace '\.rej$')" }
+                        }
+                    }
+                    if (-not $applied) {
                         # tells 'auto' not to commit the half-resolved tree as a local change
                         Write-StateFile (Join-Path $state 'resolving') $key
                         Write-Info "applied with conflicts. Resolve them, 'git add' the files, then run:"

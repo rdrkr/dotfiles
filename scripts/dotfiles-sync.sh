@@ -1104,10 +1104,22 @@ import_patch() {
           rc=0
           g apply --3way --index --whitespace=nowarn "${opts[@]}" "$body" || rc=$?
           if [ "$rc" -ne 0 ]; then
+            # git merges only with the version the change was made on, which this
+            # repo lacks when the file differs on both sides, and then changes nothing
             if g diff --quiet && g diff --cached --quiet; then
-              info "this change does not apply here (the files differ too much); answer n to skip it"
-              continue
+              if g apply --index --whitespace=nowarn -C1 "${opts[@]}" "$body" 2>/dev/null; then
+                info "applied, although the lines around it differ here: check the commit"
+                rc=0
+              elif g apply --index --whitespace=nowarn --reject "${opts[@]}" "$body" 2>/dev/null || [ -n "$(g status --porcelain)" ]; then
+                info "the parts that do not fit are in the .rej files next to these files; add them by hand and delete the .rej files:"
+                g ls-files --others | sed -n 's/\.rej$//p' >&2
+              else
+                info "this change does not apply here (the files differ too much); answer n to skip it"
+                continue
+              fi
             fi
+          fi
+          if [ "$rc" -ne 0 ]; then
             # tells 'auto' not to commit the half-resolved tree as a local change
             printf '%s\n' "$key" >"$state/resolving"
             info "applied with conflicts. Resolve them, 'git add' the files, then run:"

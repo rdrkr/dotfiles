@@ -13,6 +13,9 @@
 -- Platform
 ------------------------------------------------------------------------------
 
+--- The terminal block type, for rex.block.call.
+local terminal = "com.superlogical.terminal"
+
 --- What differs between the systems, as one record per system:
 ---   mod        the modifier of app shortcuts. On Windows, AutoHotkey turns
 ---              Win+key into Ctrl+key (.config/komorebi/komorebic-hotkeys.ahk)
@@ -28,7 +31,7 @@
 ---   prefix_helper  where Rex can't show by itself that the prefix is pending: `script`,
 ---              the AutoHotkey script that does, and `menu`, the file it reads the keys from
 ---   bar        returns the command line that runs a command (a list) in the
----              private tmux or psmux server named `server`
+---              private tmux or psmux server named `server`, of the pane `block_id`
 ---   launch     starts a command (a list) that outlives the action running it
 ---   close_window  closes the window whose key ran the action
 ---   open_text  writes text to a new .txt file and opens it in the default app
@@ -82,7 +85,11 @@ local platforms = {
         script = { autohotkey, os.getenv("USERPROFILE") .. "\\dotfiles\\scripts\\rex-prefix.ahk" },
         menu = os.getenv("LOCALAPPDATA") .. "\\rex-tmux-keys.txt",
       },
-      bar = function(server, command)
+      bar = function(server, command, block_id)
+        local process = rex.block.call(terminal, "process", { block_id = block_id })
+        if process and process.child and process.child.name == "wsl.exe" then
+          return { "wsl.exe", "-e", "tmux", "-L", server, unpack(command) }
+        end
         return { "psmux", "-L", server, unpack(command) }
       end,
       launch = launch,
@@ -129,9 +136,6 @@ local platform = platforms[package.config:sub(1, 1) == "\\" and "windows" or "ma
 -- entered in the app's first window, and Rex for Windows doesn't list a mode's keys.
 -- There, scripts/rex-prefix.ahk shows the indicator and the keys.
 
---- The terminal block type, for rex.block.call.
-local terminal = "com.superlogical.terminal"
-
 --- Runs a tmux command in the private tmux server that draws a pane's status
 --- bar (~/.config/tmux/rex.conf; psmux with ~/.config/psmux/rex.conf on Windows).
 --- Waiting for it doesn't hold up keys: while an action waits for a command, Rex
@@ -141,7 +145,8 @@ local terminal = "com.superlogical.terminal"
 --- @return string|nil output what tmux printed; nil when the pane has no such server
 local function bar_tmux(block_id, ...)
   if not block_id then return nil end
-  local result = rex.exec(platform.bar("rex-" .. block_id:gsub("^block:", ""), { ... }), { timeout = 2 })
+  local server = "rex-" .. block_id:gsub("^block:", "")
+  local result = rex.exec(platform.bar(server, { ... }, block_id), { timeout = 2 })
   return result and result.ok and result.stdout or nil
 end
 

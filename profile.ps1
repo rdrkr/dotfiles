@@ -517,6 +517,9 @@ function Start-RexTabIcon {
 ## inherits; left set, any psmux started from here would load the bar's config.
 if (Test-RexBarPane) {
     Remove-Item Env:PSMUX_CONFIG_FILE -ErrorAction SilentlyContinue
+    # for .zshrc: a wsl started here needs no status bar of its own
+    $env:REX_NO_STATUSBAR = '1'
+    $env:WSLENV = (@($env:WSLENV -split ':' | Where-Object { $_ }) + 'REX_NO_STATUSBAR' | Select-Object -Unique) -join ':'
     try { Start-RexTabIcon Publish } catch { }
 }
 

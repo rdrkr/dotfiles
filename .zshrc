@@ -333,7 +333,11 @@ function _tmux_attach_local() {
 ##
 ## The client runs under rex-leader.pl so that Rex's tab icon follows the
 ## program inside tmux instead of showing tmux's own.
-if [[ "$TERM_PROGRAM" == "rex" && "$_OS" == "macos" && -n "$REX_BLOCK" && -o interactive &&
+##
+## In WSL this is for panes of Rex for Windows that run wsl.exe. A wsl started in
+## a PowerShell pane is inside that pane's status bar already: profile.ps1 hands
+## it REX_NO_STATUSBAR.
+if [[ "$TERM_PROGRAM" == "rex" && ( "$_OS" == "macos" || -n "$WSL_DISTRO_NAME" ) && -n "$REX_BLOCK" && -o interactive &&
       -z "$ZSH_EXECUTION_STRING" && -z "$TMUX" && -z "$REX_NO_STATUSBAR" ]] &&
    command -v tmux &>/dev/null; then
   exec /usr/bin/perl "${HOME}/.config/tmux/scripts/rex-leader.pl" \
