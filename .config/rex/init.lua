@@ -1,11 +1,111 @@
--- Rex configuration, migrated from tmux (~/.config/tmux/tmux.conf) and
--- Ghostty (~/.config/ghostty/config).
+-- Rex configuration for macOS and Windows, migrated from tmux
+-- (~/.config/tmux/tmux.conf), Ghostty (~/.config/ghostty/config) and Windows
+-- Terminal (.config/windows-terminal/settings.json). On Windows, %AppData%\rex
+-- is a junction to this folder (Link-RexConfig in install.ps1).
 --
 -- Keys keep the meaning they had under Ghostty + tmux: Ghostty's own
 -- shortcuts, then tmux's prefix (ctrl+a) bindings - tmux's defaults, the
 -- ones tmux.conf adds, and those of its plugins - mapped to Rex actions.
 -- Rex's default shortcuts (cmd+t, cmd+d, ...) stay as they are unless a
 -- binding below takes the key.
+
+------------------------------------------------------------------------------
+-- Platform
+------------------------------------------------------------------------------
+
+--- What differs between the systems, as one record per system:
+---   mod        the modifier of app shortcuts. On Windows, AutoHotkey turns
+---              Win+key into Ctrl+key (.config/komorebi/komorebic-hotkeys.ahk)
+---   home       the home directory
+---   cli        the rex command-line tool, which runs scripts/rex-attach-window.lua
+---   transport  how an app on this machine connects to the server
+---   queues     whether the app performs what an action queues in the window whose
+---              key ran it. Rex for Windows does so in its first window, so there
+---              keys that act on a window are bound straight to Rex's own actions
+---   bar        returns the command line that runs a command (a list) in the
+---              private tmux or psmux server named `server`
+---   launch     starts a command (a list) that outlives the action running it
+---   close_window  closes the window whose key ran the action
+---   open_text  writes text to a new .txt file and opens it in the default app
+---   shortcuts  bindings only this system has: { key, action, args? }
+local platforms = {
+  macos = function()
+    local home = os.getenv("HOME")
+    return {
+      mod = "cmd",
+      home = home,
+      cli = home .. "/Library/Application Support/com.superlogical.rex"
+        .. "/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex",
+      transport = "unix",
+      queues = true,
+      bar = function(server, command)
+        return { "/bin/sh", "-c",
+          'PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"; exec tmux -L "$@"',
+          "sh", server, unpack(command) }
+      end,
+      launch = function(command)
+        rex.exec({ "/bin/sh", "-c", 'nohup "$@" >/dev/null 2>&1 &', "sh", unpack(command) })
+      end,
+      close_window = function() rex.client.queue("client.window.close") end,
+      open_text = function(text)
+        rex.exec({ "/bin/sh", "-c",
+          'f=$(mktemp -t rex-scrollback) && mv "$f" "$f.txt" && cat > "$f.txt" && open "$f.txt"',
+        }, { stdin = text })
+      end,
+      shortcuts = {
+        -- Ghostty sent \e[1;11D / \e[1;11C for these, which tmux bound to
+        -- previous-window / next-window (user-keys User0 / User1). Rex's default
+        -- is moving pane focus; prefix + arrows does that, as in tmux.
+        { "cmd+alt+left", "client.tab.previous" },
+        { "cmd+alt+right", "client.tab.next" },
+      },
+    }
+  end,
+  windows = function()
+    local launch = function(command)
+      rex.exec.start(command, { detach = true, stdout = false, stderr = false })
+    end
+    return {
+      mod = "ctrl",
+      home = os.getenv("USERPROFILE"),
+      cli = os.getenv("LOCALAPPDATA") .. "\\Superlogical\\Rex\\bin\\rex.exe",
+      transport = "named_pipe",
+      queues = false,
+      bar = function(server, command)
+        return { "psmux", "-L", server, unpack(command) }
+      end,
+      launch = launch,
+      -- A queued Close Window would close the app's first window. The key was just
+      -- pressed, so the right one is the active window.
+      close_window = function()
+        local _, err = rex.exec({
+          os.getenv("LOCALAPPDATA") .. "\\Programs\\AutoHotkey\\v2\\AutoHotkey64.exe",
+          "/ErrorStdOut", "*",
+        }, { stdin = 'if WinActive("ahk_exe rexapp.exe")\n\tWinClose("A")\n', timeout = 2 })
+        if err then rex.log("error", "close_window: " .. err) end
+      end,
+      open_text = function(text)
+        local path = ("%s\\rex-scrollback-%d.txt"):format(os.getenv("TEMP"), os.time())
+        local file = assert(io.open(path, "wb"))
+        file:write(text)
+        file:close()
+        launch({ "explorer.exe", path })
+      end,
+      -- Windows Terminal's keys. Win+Alt+Left/Right arrive as ctrl+(shift+)tab.
+      shortcuts = {
+        { "ctrl+c", "pane.copy" },
+        { "ctrl+v", "pane.paste" },
+        { "ctrl+shift+f", "client.find.open" },
+        { "ctrl+t", "client.tab.new" },
+        { "ctrl+k", "clear_pane" },
+        { "alt+shift+d", "pane.split.auto" },
+      },
+    }
+  end,
+}
+
+--- The record of the system this runs on.
+local platform = platforms[package.config:sub(1, 1) == "\\" and "windows" or "macos"]()
 
 ------------------------------------------------------------------------------
 -- tmux prefix, with the status bar's prefix indicator
@@ -16,21 +116,23 @@
 -- can show it: the user segment turns red while the prefix is pending and
 -- green again after the next key, as tmux's status line did. Escape cancels.
 -- Keys the mode doesn't bind do nothing, like unbound keys after tmux's prefix.
+--
+-- Without `platform.queues` it is a plain key sequence, and Rex's key sequence
+-- hints show that the prefix is pending.
 
 --- The terminal block type, for rex.block.call.
 local terminal = "com.superlogical.terminal"
 
 --- Runs a tmux command in the private tmux server that draws a pane's status
---- bar (~/.config/tmux/rex.conf). Waiting for it doesn't hold up keys: while an
---- action waits for a command, Rex keeps handling keys and other actions.
+--- bar (~/.config/tmux/rex.conf; psmux with ~/.config/psmux/rex.conf on Windows).
+--- Waiting for it doesn't hold up keys: while an action waits for a command, Rex
+--- keeps handling keys and other actions.
 --- @param block_id string|nil the pane
 --- @param ... string the tmux command and its arguments
 --- @return string|nil output what tmux printed; nil when the pane has no such server
 local function bar_tmux(block_id, ...)
   if not block_id then return nil end
-  local result = rex.exec({ "/bin/sh", "-c",
-    'PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"; s="rex-${1#block:}"; shift; exec tmux -L "$s" "$@"',
-    "sh", block_id, ... }, { timeout = 2 })
+  local result = rex.exec(platform.bar("rex-" .. block_id:gsub("^block:", ""), { ... }), { timeout = 2 })
   return result and result.ok and result.stdout or nil
 end
 
@@ -40,8 +142,6 @@ end
 local function indicate_prefix(block_id, state)
   bar_tmux(block_id, "set", "-g", "@prefix_pending", state == "on" and "1" or "0")
 end
-
-rex.mode("tmux", { exclusive = true })
 
 --- ctrl+a: light the indicator and wait for one tmux key.
 rex.action{
@@ -55,7 +155,10 @@ rex.action{
     rex.client.queue("client.mode.enter", { name = "tmux", once = true })
   end,
 }
-rex.bind("ctrl+a", "tmux_prefix")
+if platform.queues then
+  rex.mode("tmux", { exclusive = true })
+  rex.bind("ctrl+a", "tmux_prefix")
+end
 
 --- A key after ctrl+a: clear the indicator, then run that key's Rex action.
 rex.action{
@@ -73,16 +176,28 @@ rex.action{
   end,
 }
 
+--- Returns the binding for `key` pressed after the tmux prefix.
+--- @param key string the key after the prefix, in Rex key syntax
+--- @return string
+local function prefixed(key)
+  return (platform.queues and "tmux/" or "ctrl+a>") .. key
+end
+
 --- Binds `key` pressed after the tmux prefix to a Rex action.
 --- @param key string the key after the prefix, in Rex key syntax
 --- @param action string the Rex action to run
 --- @param args table|nil the action's arguments
 local function tmux(key, action, args)
-  rex.bind("tmux/" .. key, "tmux_key", { run = action, with = args })
+  if platform.queues then
+    rex.bind(prefixed(key), "tmux_key", { run = action, with = args })
+  else
+    rex.bind(prefixed(key), action, args)
+  end
 end
 
---- Escape cancels the prefix: only the indicator is cleared.
-rex.bind("tmux/escape", "tmux_key", {})
+--- Escape cancels the prefix: only the indicator is cleared. It cancels a key
+--- sequence by itself.
+if platform.queues then rex.bind(prefixed("escape"), "tmux_key", {}) end
 
 ------------------------------------------------------------------------------
 -- Ghostty
@@ -92,28 +207,44 @@ rex.bind("tmux/escape", "tmux_key", {})
 --- as Ghostty's `keybind = shift+enter=text:\x1b\r` did.
 rex.bind("shift+enter", "pane.send_key", { key = "alt+enter" })
 
---- cmd+alt+left/right switch tabs. Ghostty sent \e[1;11D / \e[1;11C, which
---- tmux bound to previous-window / next-window (user-keys User0 / User1).
---- (Rex's default for these keys is moving pane focus; prefix + arrows does
---- that, as in tmux.)
-rex.bind("cmd+alt+left", "client.tab.previous")
-rex.bind("cmd+alt+right", "client.tab.next")
-
 --- ctrl+tab / ctrl+shift+tab switch tabs, as Ghostty + tmux did
 --- (`bind -n C-Tab next-window`, `bind -n C-BTab previous-window`).
 rex.bind("ctrl+tab", "client.tab.next")
 rex.bind("ctrl+shift+tab", "client.tab.previous")
+
+--- Clears the screen and the scrollback, like Windows Terminal's `clearBuffer`.
+--- With the status bar both belong to tmux, so Rex's own Clear Terminal would only
+--- blank the pane until the next redraw.
+rex.action{
+  name = "clear_pane",
+  title = "Clear Screen and Scrollback",
+  description = "Clear the pane, and the scrollback kept by the status bar's tmux.",
+  category = "Pane",
+  --- @param ctx table the action context; ctx.block_id is the focused pane
+  run = function(ctx)
+    if bar_tmux(ctx.block_id, "clear-history") then
+      bar_tmux(ctx.block_id, "send-keys", "C-l")
+    else
+      rex.block.call(terminal, "write", { block_id = ctx.block_id, data = "\12" })
+    end
+  end,
+}
+
+for _, shortcut in ipairs(platform.shortcuts) do
+  rex.bind(shortcut[1], shortcut[2], shortcut[3])
+end
 
 ------------------------------------------------------------------------------
 -- Windows and sessions, as with Ghostty + tmux
 ------------------------------------------------------------------------------
 --
 -- Each Ghostty window ran tmux, which attached to the oldest detached session
--- or started a new one (_tmux_attach_local in .zshrc). Here:
+-- or started a new one (_tmux_attach_local in .zshrc). Here (with ctrl for cmd
+-- on Windows):
 -- * cmd+n opens a window on the first session no window shows, or a new one.
 -- * cmd+w closes the window; its session keeps running, ready for cmd+n.
 -- * Exiting a session's last shell ends the session and closes its window
---   (_rex_close_window_on_last_exit in .zshrc).
+--   (_rex_close_window_on_last_exit in .zshrc; Rex for Windows does so itself).
 --
 -- Rex doesn't say which sessions a window shows. A session counts as not
 -- shown when none of its panes was ever claimed by a client (no window
@@ -121,12 +252,8 @@ rex.bind("ctrl+shift+tab", "client.tab.previous")
 -- some other way keeps its session counted as shown, so cmd+n starts a new
 -- session rather than showing one session in two windows.
 
---- The rex command-line tool, which runs scripts/rex-attach-window.lua.
-local rex_cli = os.getenv("HOME") .. "/Library/Application Support/com.superlogical.rex"
-  .. "/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
-
 --- Opens a new window on an existing or a new session (see window_attach_or_new).
-local attach_script = os.getenv("HOME") .. "/scripts/rex-attach-window.lua"
+local attach_script = platform.home .. "/scripts/rex-attach-window.lua"
 
 --- Sessions whose window cmd+w closed, as session_id -> true.
 local detached = {}
@@ -167,7 +294,7 @@ local function session_ids()
 end
 
 --- Picks the Rex app to open a window in: the caller when it is an app
---- (cmd+n pressed in it), else the first app on this Mac (e.g. from the CLI).
+--- (cmd+n pressed in it), else the first app on this machine (e.g. from the CLI).
 --- @param caller string|nil the client that ran the action
 --- @return string|nil client_id
 local function app_client(caller)
@@ -175,7 +302,7 @@ local function app_client(caller)
   local first
   for _, client in ipairs(list.clients or {}) do
     local local_app = client.info and client.info.kind == "app"
-      and client.principal and client.principal.transport == "unix"
+      and client.principal and client.principal.transport == platform.transport
     if local_app then
       if client.client_id == caller then return caller end
       first = first or client.client_id
@@ -206,13 +333,13 @@ rex.action{
     -- The window is opened by a detached script (scripts/rex-attach-window.lua):
     -- the app answers this action's requests only after it returns, and queueing
     -- New Window and New Session from a key press opens two windows.
-    rex.exec({ "/bin/sh", "-c", 'nohup "$0" do "$1" --args "$2" >/dev/null 2>&1 &',
-      rex_cli, attach_script,
-      rex.json.encode({ client_id = app_client(ctx.client_id), session_id = target }),
-    })
+    platform.launch({ platform.cli, "do", attach_script, "--args",
+      rex.json.encode({
+        client_id = app_client(ctx.client_id), session_id = target, own_session = not platform.queues,
+      }) })
   end,
 }
-rex.bind("cmd+n", "window_attach_or_new")
+rex.bind(platform.mod .. "+n", "window_attach_or_new")
 
 --- cmd+w: close the window, leaving its session for cmd+n to show again.
 rex.action{
@@ -223,14 +350,14 @@ rex.action{
   --- @param ctx table the action context; ctx.session_id is the window's session
   run = function(ctx)
     if ctx.session_id then detached[ctx.session_id] = true end
-    rex.client.queue("client.window.close")
+    platform.close_window()
   end,
 }
-rex.bind("cmd+w", "window_close_detach")
+rex.bind(platform.mod .. "+w", "window_close_detach")
 
 --- cmd+shift+w does what cmd+w does by default: close the focused pane, else
 --- the tab, else the window.
-rex.bind("cmd+shift+w", "client.close")
+rex.bind(platform.mod .. "+shift+w", "client.close")
 
 --- Saves the focused pane's screen and scrollback to a text file and opens
 --- it in the default app, like Ghostty's `write_scrollback_file:open`.
@@ -246,9 +373,7 @@ rex.action{
       or rex.block.call(terminal, "format", {
         block_id = ctx.block_id, format = "text", trim = true,
       }).content
-    rex.exec({ "/bin/sh", "-c",
-      'f=$(mktemp -t rex-scrollback) && mv "$f" "$f.txt" && cat > "$f.txt" && open "$f.txt"',
-    }, { stdin = text })
+    platform.open_text(text)
   end,
 }
 rex.bind("alt+shift+j", "write_scrollback_file")
@@ -330,7 +455,7 @@ rex.action{
     end
   end,
 }
-rex.bind("tmux/[", "copy_mode")
+rex.bind(prefixed("["), "copy_mode")
 
 tmux("]", "pane.paste")                          -- paste-buffer
 tmux("shift+/", "client.palette.toggle")         -- ? list-keys

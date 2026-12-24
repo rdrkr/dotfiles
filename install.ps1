@@ -1384,6 +1384,42 @@ function Link-WindowsTerminalSettings {
     }
 }
 
+function Link-RexConfig {
+    <#
+    .SYNOPSIS
+        Junctions %AppData%\rex, where Rex looks for init.lua on Windows, to
+        .config/rex, so macOS and Windows share one Rex configuration.
+
+    .NOTES
+        An existing folder is moved aside as rex.bak, unless it already is a link.
+    #>
+    Print-Header "Linking Rex config..."
+
+    $src = Join-Path $ScriptDir ".config\rex"
+    $dest = Join-Path $env:APPDATA "rex"
+    $existing = Get-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+    if ($existing.LinkType) {
+        Print-Warning "Already exists, skipping: $dest"
+        return
+    }
+    if ($DryRun) {
+        Print-Warning "`[DRY RUN`] Would junction $src -> $dest"
+        return
+    }
+
+    try {
+        if ($existing) {
+            Move-Item -LiteralPath $dest -Destination "$dest.bak" -ErrorAction Stop
+            Print-Warning "Existing $dest backed up to $dest.bak."
+        }
+        New-Item -ItemType Junction -Path $dest -Target $src -ErrorAction Stop | Out-Null
+        Print-Success "Linked: $dest -> $src"
+    }
+    catch {
+        Print-Error "Failed to link ${dest}: $($_.Exception.Message)"
+    }
+}
+
 function Backup-WindowsTerminalSettings {
     <#
     .SYNOPSIS
@@ -2113,6 +2149,7 @@ function Invoke-Restore {
     # Runs after Create-Symlinks (and therefore after winget installs WT)
     # so the package's LocalState folder exists (or is creatable).
     Link-WindowsTerminalSettings
+    Link-RexConfig
 
     Link-WarpSettings
 

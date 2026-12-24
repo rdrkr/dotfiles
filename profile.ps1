@@ -385,13 +385,17 @@ function Test-RexBarLaunch {
         should get the psmux status bar.
     .DESCRIPTION
         False inside psmux, for `pwsh -Command`/`-File` runs (such as Rex
-        resuming a program), and when REX_NO_STATUSBAR is set.
+        resuming a program), and when REX_NO_STATUSBAR is set. The Rex app starts
+        its interactive shells with a -Command too, which only wraps the prompt
+        ($global:__rex_prompt), so that one is let through.
     .OUTPUTS
         System.Boolean.
     #>
     if ($env:TERM_PROGRAM -ne 'rex' -or $env:TMUX -or $env:REX_NO_STATUSBAR) { return $false }
     if ($Host.Name -ne 'ConsoleHost' -or [Console]::IsInputRedirected) { return $false }
-    $command = [Environment]::GetCommandLineArgs() | Select-Object -Skip 1 |
+    $arguments = @([Environment]::GetCommandLineArgs() | Select-Object -Skip 1)
+    if ($arguments.Count -and $arguments[-1].StartsWith('$global:__rex_prompt = ')) { return $true }
+    $command = $arguments |
         Where-Object { $_ -match '^-(c|command|f|file|noni|noninteractive|encodedcommand|e|ec)$' }
     -not $command
 }
