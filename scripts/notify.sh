@@ -3,7 +3,8 @@
 #
 # Generic macOS, Linux, and Windows notification script.
 # Uses alerter on macOS, notify-send on Linux, and PowerShell on Windows/WSL.
-# Sends native notifications with tmux session/window context and click-to-focus (macOS).
+# Sends native notifications with tmux session/window context and click-to-focus:
+# on macOS here, on Windows through notify.ps1.
 #
 # Usage:
 #   notify.sh [options]
@@ -33,7 +34,8 @@
 #
 # When run inside tmux, the notification subtitle is enriched with
 # session/window context and clicking the notification focuses the
-# correct terminal window and pane.
+# correct terminal window and pane. In a Rex pane the subtitle names the Rex
+# session, and clicking shows that session's window, tab and pane.
 
 set -euo pipefail
 
@@ -50,6 +52,8 @@ readonly DEFAULT_SOUND="default"
 # holding 566 MB, the oldest at 188 MB after under four hours. A default timeout
 # bounds that. 0 restores the old wait-forever behaviour.
 readonly DEFAULT_TIMEOUT="300"
+## The Rex app's macOS bundle ID.
+readonly REX_BUNDLE_ID="com.superlogical.rex"
 
 # OS Detection
 OS="$(uname -s)"
@@ -336,6 +340,29 @@ parse_args() {
 # Tmux & terminal detection
 # =============================================================================
 
+## is_rex_pane - Whether this runs in a Rex pane, directly or inside the private
+## tmux that draws the pane's status bar (see .config/tmux/rex.conf).
+## REX_BLOCK alone isn't enough: a regular tmux server started from a Rex pane
+## hands it on to sessions that other terminals attach to.
+is_rex_pane() {
+  [ -n "${REX_BLOCK:-}" ] || return 1
+  [ "${TERM_PROGRAM:-}" = "rex" ] && return 0
+  local socket="${TMUX:-}"
+  socket="${socket%%,*}"
+  [ "${socket##*/}" = "rex-${REX_BLOCK#block:}" ]
+}
+
+## pane_key - Echoes an identifier of the pane this runs in, or nothing outside
+## tmux and Rex. Every Rex pane is %0 of a tmux server of its own, so there the
+## Rex block tells panes apart.
+pane_key() {
+  if is_rex_pane; then
+    printf '%s' "$REX_BLOCK"
+  else
+    printf '%s' "${TMUX_PANE:-}"
+  fi
+}
+
 ## should_suppress_notification - Determines if the user is currently viewing
 ## the tmux pane that triggered the notification. Returns 0 (true) if the
 ## notification should be suppressed, 1 (false) otherwise.
@@ -386,12 +413,18 @@ should_suppress_notification() {
 }
 
 ## get_tmux_context - Populates TMUX_SESSION, TMUX_WIN_INDEX, TMUX_WINDOW,
-## and TMUX_INFO with the current tmux session/window context.
+## and TMUX_INFO with the current tmux session/window context. In a Rex pane only
+## TMUX_INFO is set, to the Rex session's label: the tmux there is a status bar.
 get_tmux_context() {
   TMUX_SESSION=""
   TMUX_WIN_INDEX=""
   TMUX_WINDOW=""
   TMUX_INFO=""
+
+  if is_rex_pane; then
+    TMUX_INFO=$(rex session inspect "$REX_BLOCK" --json 2>/dev/null | jq -r '.label // empty' 2>/dev/null || echo "")
+    return
+  fi
 
   [ -z "${TMUX:-}" ] || [ -z "${TMUX_PANE:-}" ] && return
 
@@ -429,6 +462,7 @@ get_terminal_bundle_id() {
     Alacritty) TERM_BUNDLE_ID="org.alacritty" ;;
     WezTerm) TERM_BUNDLE_ID="com.github.wez.wezterm" ;;
     kitty) TERM_BUNDLE_ID="net.kovidgoyal.kitty" ;;
+    rex) TERM_BUNDLE_ID="$REX_BUNDLE_ID" ;;
     esac
   fi
 }
@@ -436,6 +470,8 @@ get_terminal_bundle_id() {
 ## get_terminal_pid - Finds the PID of the terminal emulator process attached
 ## to the current tmux session. Sets TERM_PID and TARGET_CLIENT.
 ## Tries ps -t on the client TTY first, then walks the process tree.
+## TERM_PID stays empty for Rex, whose terminals belong to its server process
+## rather than to the app that shows them.
 get_terminal_pid() {
   TERM_PID=""
   TARGET_CLIENT=""
@@ -459,6 +495,8 @@ get_terminal_pid() {
   cpid=$(echo "$match" | cut -d'|' -f2)
   ctty=$(echo "$match" | cut -d'|' -f3 | sed 's|^/dev/||; s|^tty||')
   TARGET_CLIENT=$(echo "$match" | cut -d'|' -f4)
+
+  [ "$TERM_BUNDLE_ID" = "$REX_BUNDLE_ID" ] && return
 
   # Method A: ps -t to find parent of process on that TTY
   TERM_PID=$(ps -t "$ctty" -o ppid= 2>/dev/null | head -n 1 | xargs || echo "")
@@ -488,6 +526,11 @@ get_terminal_pid() {
 ## Sets CLICK_CMD.
 build_click_command() {
   CLICK_CMD=""
+
+  if [ "$OS_TYPE" = "macOS" ] && is_rex_pane; then
+    CLICK_CMD="'${SCRIPT_DIR}/${SCRIPT_NAME}' __focus_rex '${REX_BLOCK}'"
+    return
+  fi
 
   if [ "$OS_TYPE" = "macOS" ]; then
     if [ -n "$TERM_PID" ]; then
@@ -529,6 +572,75 @@ build_click_command() {
       CLICK_CMD="${t_cmd}"
     fi
   fi
+}
+
+## raise_rex_window - Brings Rex to the front with the window showing a session.
+## Echoes "shown" once that window is the one in use, "raised" when a matching
+## window was raised but Rex doesn't report it as in use, and "missing" when no
+## window shows the session. Fails without the Accessibility permission.
+## Windows are found through Rex's Window menu, which lists them as
+## "<tab> - <session label>" across all Spaces; Rex's own commands can't name one.
+raise_rex_window() {
+  local session_id="$1" label="$2"
+  /usr/bin/osascript - "$session_id" " - ${label}" <<'APPLESCRIPT' 2>/dev/null
+on run {sessionId, titleSuffix}
+  tell application id "com.superlogical.rex" to activate
+  set outcome to "missing"
+  tell application "System Events" to tell process "Rex"
+    set windowItems to menu items of menu 1 of menu bar item "Window" of menu bar 1
+  end tell
+  repeat with windowItem in windowItems
+    tell application "System Events" to set itemName to name of windowItem
+    if itemName is not missing value and itemName ends with titleSuffix then
+      tell application "System Events" to click windowItem
+      set outcome to "raised"
+      repeat 10 times
+        try
+          tell application id "com.superlogical.rex"
+            if id of current session ends with sessionId then return "shown"
+          end tell
+        end try
+        delay 0.1
+      end repeat
+    end if
+  end repeat
+  return outcome
+end run
+APPLESCRIPT
+}
+
+## focus_rex_block - Shows a Rex block (pane) in the app: its window, its tab,
+## and the pane itself. Runs when the notification is clicked, so it looks up
+## where the block is now rather than where it was. Only brings Rex to the front
+## when the block is gone.
+focus_rex_block() {
+  local block="$1" session session_id label window_id app state
+  session=$(rex session inspect "$block" --json 2>/dev/null || echo "{}")
+  session_id=$(jq -r '.session_id // empty' <<<"$session")
+  if [ -z "$session_id" ]; then
+    /usr/bin/open -b "$REX_BUNDLE_ID"
+    return
+  fi
+  label=$(jq -r '.label // empty' <<<"$session")
+  window_id=$(jq -r --arg block "$block" 'first(.windows[] |
+    select(any(.layers[].blocks[]; .block_id == $block)) | .window_id) // empty' <<<"$session")
+  app=$(rex client ls --json 2>/dev/null | jq -r 'first(.clients[] |
+    select(.info.kind == "app" and .principal.transport == "unix") | .client_id) // empty' || echo "")
+
+  rex focus -s "$session_id" "$block" >/dev/null 2>&1 || true
+  state=$(raise_rex_window "$session_id" "$label" || /usr/bin/open -b "$REX_BUNDLE_ID")
+
+  # session.select acts on the window in use, whatever it shows: only use it once
+  # that is the right window, or it would replace another window's session.
+  case "$state" in
+  shown)
+    rex -C "$app" do session.select session_id="$session_id" ${window_id:+window_id="$window_id"} >/dev/null 2>&1 || true
+    ;;
+  missing)
+    rex do "${SCRIPT_DIR}/rex-attach-window.lua" \
+      --args "$(jq -nc --arg c "$app" --arg s "$session_id" '{client_id: $c, session_id: $s}')" >/dev/null 2>&1 || true
+    ;;
+  esac
 }
 
 # =============================================================================
@@ -617,12 +729,12 @@ run_alerter_worker() {
   local alerter_bin="${_NOTIFY_ALERTER_BIN:-$(command -v alerter 2>/dev/null || echo "")}"
   [ -z "$alerter_bin" ] || [ ! -x "$alerter_bin" ] && exit 1
 
-  # Use provided group or generate a unique one if in tmux (for auto-dismissal)
+  # Use provided group or generate a unique one per pane (for auto-dismissal)
   local group="${_NOTIFY_GROUP:-}"
-  if [ -z "$group" ] && [ -n "${_NOTIFY_TMUX_PANE:-}" ]; then
+  if [ -z "$group" ] && [ -n "${_NOTIFY_PANE_KEY:-}" ]; then
     # Stable per pane, deliberately without $$: the group is what lets a new
     # notification replace the pane's previous one rather than stack on it.
-    group="notify-pane-${_NOTIFY_TMUX_PANE//%/_}"
+    group="notify-pane-${_NOTIFY_PANE_KEY//%/_}"
   fi
 
   retire_previous_worker "$group" "$alerter_bin"
@@ -719,6 +831,7 @@ send_notification_alerter() {
       _NOTIFY_CLICK_CMD="${CLICK_CMD:-}" \
       _NOTIFY_TMUX="${TMUX:-}" \
       _NOTIFY_TMUX_PANE="${TMUX_PANE:-}" \
+      _NOTIFY_PANE_KEY="$(pane_key)" \
       _NOTIFY_SKIP_TMUX_CHECK="${ARG_SKIP_TMUX_CHECK:-}" \
       nohup "$0" __worker >/dev/null 2>&1 </dev/null &
   else
@@ -832,6 +945,12 @@ main() {
   # Internal: background worker mode for alerter click-to-focus
   if [ "${1:-}" = "__worker" ]; then
     run_alerter_worker
+    return
+  fi
+
+  # Internal: the click command of a notification sent from a Rex pane
+  if [ "${1:-}" = "__focus_rex" ]; then
+    focus_rex_block "${2:-}"
     return
   fi
 
