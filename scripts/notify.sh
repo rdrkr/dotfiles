@@ -582,17 +582,18 @@ build_click_command() {
 ## "<tab> - <session label>" across all Spaces; Rex's own commands can't name one.
 raise_rex_window() {
   local session_id="$1" label="$2"
+  /usr/bin/open -b "$REX_BUNDLE_ID"
   /usr/bin/osascript - "$session_id" " - ${label}" <<'APPLESCRIPT' 2>/dev/null
 on run {sessionId, titleSuffix}
-  tell application id "com.superlogical.rex" to activate
   set outcome to "missing"
   tell application "System Events" to tell process "Rex"
-    set windowItems to menu items of menu 1 of menu bar item "Window" of menu bar 1
+    set windowMenu to menu 1 of menu bar item "Window" of menu bar 1
+    set itemNames to name of menu items of windowMenu
   end tell
-  repeat with windowItem in windowItems
-    tell application "System Events" to set itemName to name of windowItem
+  repeat with itemIndex from 1 to count of itemNames
+    set itemName to item itemIndex of itemNames
     if itemName is not missing value and itemName ends with titleSuffix then
-      tell application "System Events" to click windowItem
+      tell application "System Events" to click menu item itemIndex of windowMenu
       set outcome to "raised"
       repeat 10 times
         try
@@ -628,7 +629,7 @@ focus_rex_block() {
     select(.info.kind == "app" and .principal.transport == "unix") | .client_id) // empty' || echo "")
 
   rex focus -s "$session_id" "$block" >/dev/null 2>&1 || true
-  state=$(raise_rex_window "$session_id" "$label" || /usr/bin/open -b "$REX_BUNDLE_ID")
+  state=$(raise_rex_window "$session_id" "$label" || true)
 
   # session.select acts on the window in use, whatever it shows: only use it once
   # that is the right window, or it would replace another window's session.

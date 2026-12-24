@@ -473,8 +473,19 @@ function y() {
 	rm -f -- "$tmp"
 }
 
+## notify TITLE BODY - shows a desktop notification that leads back to this pane.
+##
+## Terminals show OSC 777 themselves. In a Rex pane on macOS it goes through
+## notify.sh instead: Rex's own notifications don't lead back to the window that
+## sent them, and notify.sh skips panes that are in view, as Ghostty does. That
+## needs the status bar's tmux, which knows whether the pane has focus.
 function notify() {
   local title=$1 body=$2
+
+  if [[ "$_OS" == "macos" && -n "$REX_BLOCK" && "${${TMUX%%,*}:t}" == "rex-${REX_BLOCK#block:}" ]]; then
+    "${HOME}/scripts/notify.sh" --title "$title" --message "$body" </dev/null &>/dev/null &!
+    return
+  fi
 
   if [[ -n "${TMUX}" ]]; then
     printf "\ePtmux;\e\e]777;notify;%s;%s\a\e\\" "${title}" "${body}"
