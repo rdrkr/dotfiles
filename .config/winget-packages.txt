@@ -45,6 +45,7 @@ LLVM.LLVM
 Logitech.OptionsPlus
 LuaLS.lua-language-server
 marlocarlo.psmux
+Microsoft.365CompanionApps
 Microsoft.365Copilot
 Microsoft.AppInstaller
 Microsoft.CLRTypesSQLServer.2019
