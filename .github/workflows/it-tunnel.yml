@@ -1,0 +1,47 @@
+name: Update it-tunnel.lst
+
+on:
+  push:
+    branches: [main]
+    paths: ['.config/rulesets/*.lst']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: it-tunnel
+
+jobs:
+  update:
+    # dotfiles-sync copies this file to the peer repo; if both generated the list,
+    # their commits would cross and fail to apply on the other side.
+    if: github.repository == 'rdrkr/dotfiles'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Generate
+        working-directory: .config/rulesets
+        run: |
+          separator=''
+          while IFS='|' read -r title file; do
+            printf '%s# %s\n' "$separator" "$title"
+            # awk, not cat: it adds the final newline GitHub's web editor may leave out
+            awk 1 "$file"
+            separator=$'\n'
+          done > it-tunnel.lst <<'EOF'
+          IL Tunnel|il-tunnel.lst
+          Escape Tunnel|escape-tunnel.lst
+          EOF
+
+      - name: Commit
+        run: |
+          git diff --quiet && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -am 'chore(rulesets): regenerate it-tunnel.lst'
+          git pull --rebase origin main
+          git push origin HEAD:main
